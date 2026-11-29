@@ -40,6 +40,9 @@ export async function GET() {
       platform: e.platform as "tiktok" | "youtube",
       external_id: e.external_id,
       caption: e.caption,
+      // The real link to the original video, when the platform needs one that
+      // cannot be built from the video id alone (migration 043).
+      source_url: (e as any).source_url ?? null,
     }));
 
   const posts = postsRes.data || [];

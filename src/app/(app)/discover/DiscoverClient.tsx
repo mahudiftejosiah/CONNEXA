@@ -7,10 +7,11 @@ import { Avatar } from "@/components/ui/Avatar";
 import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
 import { PostCard } from "@/components/posts/PostCard";
+import { PageLogo } from "@/components/pages/PageLogo";
 import { StudyRoom } from "@/components/study/StudyRoom";
 import { useFullscreen } from "@/lib/useFullscreen";
 import { sendFriendRequest } from "@/lib/actions/friends";
-import type { Profile, PostWithAuthor, Group, SiteShortcut, StudyBook } from "@/lib/supabase/types";
+import type { Profile, PostWithAuthor, Group, SiteShortcut, StudyBook, Page } from "@/lib/supabase/types";
 import type { PoolReel } from "@/lib/reel-pool";
 import toast from "react-hot-toast";
 import { pluralize } from "@/lib/utils";
@@ -50,9 +51,11 @@ interface DiscoverClientProps {
   watchReels: PoolReel[];
   hashingOpen?: boolean;
   liveOpen?: boolean;
+  /** Pages for organisations and public figures (migration 043). */
+  publicPages?: Page[];
 }
 
-export function DiscoverClient({ suggestedPeople, publicGroups, trendingPosts, currentUserId, news, studyResources, studySites, featuredSites, studyBooks, watchReels, hashingOpen = false, liveOpen = true }: DiscoverClientProps) {
+export function DiscoverClient({ suggestedPeople, publicGroups, trendingPosts, currentUserId, news, studyResources, studySites, featuredSites, studyBooks, watchReels, hashingOpen = false, liveOpen = true, publicPages = [] }: DiscoverClientProps) {
   const [sentTo, setSentTo] = useState<Set<string>>(new Set());
   const [tab, setTab] = useState<"for-you" | "featured" | "study">("for-you");
   const room = useFullscreen<HTMLDivElement>();
@@ -259,9 +262,7 @@ export function DiscoverClient({ suggestedPeople, publicGroups, trendingPosts, c
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             {suggestedPeople.map((person) => (
               <div key={person.id} className="card p-4 flex items-center gap-3">
-                <Link href={`/profile/${person.username}`}>
-                  <Avatar src={person.avatar_url} name={person.display_name} size={48} userId={person.id} />
-                </Link>
+                <Avatar src={person.avatar_url} name={person.display_name} size={48} userId={person.id} username={person.username} />
                 <div className="flex-1 min-w-0">
                   <Link
                     href={`/profile/${person.username}`}
@@ -321,6 +322,31 @@ export function DiscoverClient({ suggestedPeople, publicGroups, trendingPosts, c
                     {pluralize(g.member_count, "member")}
                   </p>
                 </div>
+              </Link>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* Public pages — organisations and public figures with a voice here */}
+      {publicPages.length > 0 && (
+        <section>
+          <div className="flex items-center justify-between mb-3">
+            <h2 className="text-lg font-bold flex items-center gap-2" style={{ color: "var(--text-primary)" }}>
+              <Newspaper className="w-5 h-5" style={{ color: "rgb(var(--a-800))" }} /> Pages
+            </h2>
+            <Link href="/pages" className="text-sm hover:underline" style={{ color: "rgb(var(--a-800))" }}>See all</Link>
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+            {publicPages.slice(0, 6).map((p) => (
+              <Link key={p.id} href={`/pages/${p.username}`} className="card p-3 flex flex-col items-center text-center gap-2 hover:shadow-md transition-shadow">
+                <PageLogo src={p.avatar_url} name={p.name} size={56} />
+                <p className="font-semibold text-sm truncate w-full" style={{ color: "var(--text-primary)" }}>
+                  {p.name}
+                </p>
+                <p className="text-xs" style={{ color: "var(--text-secondary)" }}>
+                  {pluralize(p.follower_count, "follower")}
+                </p>
               </Link>
             ))}
           </div>

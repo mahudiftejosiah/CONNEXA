@@ -28,6 +28,8 @@ export type NotificationType =
   | "story_reply"
   | "game_request"
   | "game_turn"
+  | "page_post"
+  | "page_follow"
 
 export interface Database {
   public: {
@@ -56,6 +58,13 @@ export interface Database {
           display_followers?: number | null
           hide_visit_activity?: boolean | null
           profile_visibility: "public" | "friends" | "private"
+          // The audience settings, added by migration 043.
+          phone?: string | null
+          who_can_message?: "everyone" | "friends" | "only_me"
+          who_can_follow?: "everyone" | "friends" | "nobody"
+          story_audience?: "public" | "friends"
+          followers_visibility?: "public" | "friends" | "only_me"
+          search_visibility?: "public" | "friends" | "nobody"
           created_at: string
           updated_at: string
           last_seen?: string | null
@@ -72,6 +81,9 @@ export interface Database {
           group_id: string | null
           is_shared: boolean
           shared_post_id: string | null
+          // Migration 043: a post may belong to a public page instead of a
+          // person. A post without a page is exactly what it always was.
+          page_id?: string | null
           reaction_count: number
           comment_count: number
           share_count: number
@@ -80,6 +92,42 @@ export interface Database {
         }
         Insert: Partial<Omit<Database["public"]["Tables"]["posts"]["Row"], "id" | "reaction_count" | "comment_count" | "share_count" | "created_at" | "updated_at">>
         Update: Partial<Pick<Database["public"]["Tables"]["posts"]["Row"], "content" | "visibility" | "updated_at">>
+      }
+      pages: {
+        Row: {
+          id: string
+          name: string
+          username: string
+          description: string | null
+          bio: string | null
+          avatar_url: string | null
+          cover_url: string | null
+          category: string
+          website: string | null
+          location: string | null
+          contact_email: string | null
+          is_verified: boolean
+          is_official: boolean
+          is_suspended: boolean
+          is_featured: boolean
+          follower_count: number
+          post_count: number
+          created_by: string | null
+          created_at: string
+          updated_at: string
+        }
+        Insert: Partial<Omit<Database["public"]["Tables"]["pages"]["Row"], "id" | "follower_count" | "post_count" | "created_at" | "updated_at">>
+        Update: Partial<Pick<Database["public"]["Tables"]["pages"]["Row"], "name" | "username" | "description" | "bio" | "avatar_url" | "cover_url" | "category" | "website" | "location" | "contact_email" | "is_verified" | "is_official" | "is_suspended" | "is_featured" | "updated_at">>
+      }
+      page_followers: {
+        Row: {
+          id: string
+          page_id: string
+          user_id: string
+          created_at: string
+        }
+        Insert: Partial<Omit<Database["public"]["Tables"]["page_followers"]["Row"], "id" | "created_at">>
+        Update: never
       }
       post_media: {
         Row: {
@@ -290,6 +338,9 @@ export interface Database {
           entity_id: string | null
           entity_type: string | null
           message: string
+          // Migration 043: the page's own handle, so a page notice can take
+          // the reader straight to the page.
+          page_username?: string | null
           is_read: boolean
           created_at: string
         }
@@ -346,6 +397,15 @@ export interface Database {
           notify_group_activity: boolean
           default_post_visibility: PostVisibility
           color_theme: ColorTheme
+          // The rest of the reader's own settings, added by migration 043.
+          notify_push?: boolean
+          notify_follows?: boolean
+          notify_pages?: boolean
+          reduce_motion?: boolean
+          high_contrast?: boolean
+          density?: "comfortable" | "compact"
+          language?: string
+          region?: string
           created_at: string
           updated_at: string
         }
@@ -785,6 +845,9 @@ export interface Database {
           platform: "tiktok" | "youtube"
           external_id: string
           caption: string | null
+          // Migration 043: the real link to the original video, when the
+          // platform needs one that cannot be built from the video id.
+          source_url?: string | null
           created_by: string | null
           created_at: string
         }
@@ -1027,6 +1090,32 @@ export interface Database {
         Args: { p_conversation_ids: string[] }
         Returns: Database["public"]["Tables"]["messages"]["Row"][]
       }
+      feed_posts: {
+        Args: {
+          p_user?: string | null
+          p_limit?: number
+          p_cursor_score?: number | null
+          p_cursor_at?: string | null
+          p_cursor_id?: string | null
+          p_now?: string | null
+        }
+        Returns: {
+          id: string
+          author_id: string
+          content: string
+          visibility: string
+          group_id: string | null
+          page_id: string | null
+          is_shared: boolean
+          shared_post_id: string | null
+          reaction_count: number
+          comment_count: number
+          share_count: number
+          created_at: string
+          updated_at: string
+          rank_score: number
+        }[]
+      }
       list_open_quizzes: {
         Args: Record<string, never>
         Returns: { id: string; title: string; description: string | null; category: string | null; difficulty: string; time_limit_seconds: number; questions: number }[]
@@ -1115,6 +1204,8 @@ export type ConversationParticipant = Database["public"]["Tables"]["conversation
 export type Message = Database["public"]["Tables"]["messages"]["Row"]
 export type MessageReaction = Database["public"]["Tables"]["message_reactions"]["Row"]
 export type Group = Database["public"]["Tables"]["groups"]["Row"]
+export type Page = Database["public"]["Tables"]["pages"]["Row"]
+export type PageFollower = Database["public"]["Tables"]["page_followers"]["Row"]
 export type GroupMembership = Database["public"]["Tables"]["group_memberships"]["Row"]
 export type Notification = Database["public"]["Tables"]["notifications"]["Row"]
 export type SavedPost = Database["public"]["Tables"]["saved_posts"]["Row"]
@@ -1156,6 +1247,10 @@ export type MiniProfile = Pick<Profile, "id" | "username" | "display_name" | "av
 export type PostWithAuthor = Post & {
   author: Profile
   media: PostMedia[]
+  // A post that belongs to a public page carries the page alongside its
+  // author. The page is the face of the post; the author is the account
+  // that published it.
+  page?: Page | null
   user_reaction?: string | null
   is_saved?: boolean
   shared_post?: PostWithAuthor | null

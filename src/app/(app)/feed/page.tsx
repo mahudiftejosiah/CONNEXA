@@ -3,6 +3,7 @@ import { createClient } from "@/lib/supabase/server";
 import { signPostMedia, signStoryMedia } from "@/lib/media";
 import { attachSharedPosts } from "@/lib/shared-posts";
 import { attachFeedActivity } from "@/lib/feed-activity";
+import { selectPosts } from "@/lib/feed";
 import { getLiveSlides } from "@/lib/slides";
 import { AppLayout } from "@/components/layout/AppLayout";
 import { FeedClient } from "./FeedClient";
@@ -29,7 +30,6 @@ export default async function FeedPage() {
 
   const friendIds = (friendshipsRes.data || []).map((f) => f.friend_id);
   const manyFriends = friendIds.length > 100;
-  const cappedFriendIds = friendIds.slice(0, 100);
 
   // Build story author IDs directly (avoid extra await by inlining the query)
   const [followingRes] = await Promise.all([
@@ -46,14 +46,19 @@ export default async function FeedPage() {
       ? `visibility.eq.public,and(visibility.eq.friends,author_id.in.(${[user.id, ...friendIds].join(",")})),author_id.eq.${user.id}`
       : `visibility.eq.public,author_id.eq.${user.id}`;
 
-  // Now fire stories + posts + suggested users all at the same time
+  // Now fire stories + posts + suggested users all at the same time.
+  // The feed itself comes from the ranked function when migration 043 is in
+  // place; until then the plain time-ordered query is used, so the feed
+  // never goes quiet.
   const suggestedQuery = supabase
     .from("profiles")
     .select("id, username, display_name, avatar_url, bio")
     .eq("profile_visibility", "public")
     .neq("id", user.id);
 
-  const [storiesRes, postsRes, suggestedRes] = await Promise.all([
+  const feedNow = new Date().toISOString();
+
+  const [storiesRes, rankedRes, suggestedRes] = await Promise.all([
     supabase
       .from("stories")
       .select("*, author:profiles(*)")
@@ -61,13 +66,11 @@ export default async function FeedPage() {
       .gt("expires_at", new Date().toISOString())
       .order("created_at", { ascending: false })
       .limit(40),
-    supabase
-      .from("posts")
-      .select("*, author:profiles(*), media:post_media(*)")
-      .is("group_id", null)
-      .or(feedFilter)
-      .order("created_at", { ascending: false })
-      .limit(20),
+    supabase.rpc("feed_posts", {
+      p_user: user.id,
+      p_limit: 21,
+      p_now: feedNow,
+    }),
     manyFriends
       ? suggestedQuery.limit(60)
       : friendIds.length > 0
@@ -76,7 +79,40 @@ export default async function FeedPage() {
   ]);
 
   const stories = storiesRes.data || [];
-  const posts = postsRes.data || [];
+
+  // The first page of the feed, and the cursor the next page starts from.
+  let posts: any[] = [];
+  let initialCursor: { at: string; id: string; score: number | null } | null = null;
+  let initialMode: "cursor" | "offset" = "offset";
+  let initialHasMore = true;
+
+  if (!rankedRes.error && rankedRes.data) {
+    initialMode = "cursor";
+    initialHasMore = rankedRes.data.length > 20;
+    const ids = rankedRes.data.slice(0, 20).map((r: any) => r.id);
+    const fetched = await selectPosts(
+      supabase,
+      (select) => supabase.from("posts").select(select).in("id", ids)
+    );
+    const byId = new Map(fetched.map((p: any) => [p.id, p]));
+    posts = ids.map((id) => byId.get(id)).filter(Boolean);
+
+    const last = rankedRes.data[Math.min(ids.length, rankedRes.data.length) - 1];
+    if (last) initialCursor = { at: last.created_at, id: last.id, score: last.rank_score };
+  } else {
+    const plain = await supabase
+      .from("posts")
+      .select("*, author:profiles(*), media:post_media(*)")
+      .is("group_id", null)
+      .or(feedFilter)
+      .order("created_at", { ascending: false })
+      .limit(20);
+    posts = plain.data || [];
+    initialHasMore = posts.length >= 20;
+    const last = posts[posts.length - 1];
+    if (last) initialCursor = { at: last.created_at, id: last.id, score: null };
+  }
+
   const storyIds = stories.map((s) => s.id);
   const postIds = posts.map((p) => p.id);
 
@@ -168,9 +204,11 @@ export default async function FeedPage() {
         slides={slides}
         profile={profile}
         currentUserId={user.id}
-        friendIds={cappedFriendIds}
-        manyFriends={manyFriends}
         reelSpotlights={shuffleTake(REEL_POOL, 8)}
+        initialCursor={initialCursor}
+        initialMode={initialMode}
+        initialHasMore={initialHasMore}
+        feedNow={feedNow}
       />
     </AppLayout>
   );

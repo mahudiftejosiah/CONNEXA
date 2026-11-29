@@ -24,7 +24,7 @@ export default async function DiscoverPage() {
     .from("profiles").select("interests, is_admin").eq("id", user.id).single();
   const interests = ((me?.interests || []) as string[]).map((s) => s.toLowerCase());
 
-  const [groupsRes, postsRes, peopleRes, studyRes, sitesRes, featuredRes, booksRes] = await Promise.all([
+  const [groupsRes, postsRes, peopleRes, studyRes, sitesRes, featuredRes, booksRes, pagesRes] = await Promise.all([
     supabase.from("groups")
       .select("*, owner:profiles(*)")
       .eq("visibility", "public")
@@ -48,6 +48,15 @@ export default async function DiscoverPage() {
     supabase.from("site_shortcuts").select("*").eq("category", "study").order("sort", { ascending: true }),
     supabase.from("site_shortcuts").select("*").eq("category", "featured").eq("published", true).order("sort", { ascending: true }),
     supabase.from("study_books").select("*").order("category", { ascending: true }).limit(800),
+    // The pages table arrives with migration 043; before that the read fails
+    // quietly and the section simply does not appear.
+    supabase
+      .from("pages")
+      .select("*")
+      .eq("is_suspended", false)
+      .order("is_featured", { ascending: false })
+      .order("follower_count", { ascending: false })
+      .limit(6),
   ]);
 
   // Rank trending posts: interest matches dominate, popularity plus a random
@@ -110,6 +119,7 @@ export default async function DiscoverPage() {
         watchReels={shuffleTake(REEL_POOL, 12)}
         hashingOpen={hashingOpen}
         liveOpen={proStatus.pro}
+        publicPages={(pagesRes.data || []) as any}
       />
     </AppLayout>
   );

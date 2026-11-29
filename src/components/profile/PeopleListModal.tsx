@@ -207,9 +207,7 @@ export function PeopleListModal({ open, onClose, profileId, kind, currentUserId,
         )}
         {people.map((row) => (
           <div key={row.id} className="flex items-center gap-3 py-2.5">
-            <Link href={`/profile/${row.username}`} onClick={onClose} className="flex-shrink-0">
-              <Avatar src={row.avatar_url} name={row.display_name} size={44} userId={row.id} />
-            </Link>
+            <Avatar src={row.avatar_url} name={row.display_name} size={44} userId={row.id} username={row.username} onActivate={onClose} />
             <Link href={`/profile/${row.username}`} onClick={onClose} className="flex-1 min-w-0">
               <p className="font-semibold text-sm truncate flex items-center gap-1.5" style={{ color: "var(--text-primary)" }}>
                 {row.display_name}

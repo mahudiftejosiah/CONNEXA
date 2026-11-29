@@ -4,7 +4,8 @@ import { createClient } from "@/lib/supabase/server";
 import { revalidatePath } from "next/cache";
 import { isValidImageType, MAX_IMAGE_SIZE } from "@/lib/utils";
 import { placeLine, resolvePlace } from "@/lib/geo";
-import type { PostVisibility, ColorTheme } from "@/lib/supabase/types";
+import type { ColorTheme } from "@/lib/supabase/types";
+import { THEME_KEYS } from "@/lib/themes";
 
 export async function updateProfile(formData: FormData) {
   const supabase = await createClient();
@@ -140,24 +141,213 @@ export async function uploadCover(formData: FormData) {
   return { url: data.publicUrl };
 }
 
+/**
+ * Saves the reader's own preferences.
+ *
+ * Only the fields the form actually carries are written. A page with several
+ * sections, each with its own save button, must not have one section's save
+ * wipe the other's settings — and the colour theme must survive every save.
+ */
 export async function updatePreferences(formData: FormData) {
   const supabase = await createClient();
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) return { error: "Unauthorized" };
 
   const bool = (key: string) => formData.get(key) === "true";
+  const patch: Record<string, unknown> = {};
 
-  await supabase.from("user_preferences").upsert({
-    user_id: user.id,
-    theme: ((formData.get("theme") as string) || "system") as "light" | "dark" | "system",
-    notify_friend_requests: bool("notify_friend_requests"),
-    notify_reactions: bool("notify_reactions"),
-    notify_comments: bool("notify_comments"),
-    notify_messages: bool("notify_messages"),
-    notify_group_activity: bool("notify_group_activity"),
-    default_post_visibility: ((formData.get("default_post_visibility") as string) || "public") as PostVisibility,
-    color_theme: ((formData.get("color_theme") as string) || "follow_site") as ColorTheme,
-  }, { onConflict: "user_id" });
+  if (formData.has("notify_friend_requests")) patch.notify_friend_requests = bool("notify_friend_requests");
+  if (formData.has("notify_reactions")) patch.notify_reactions = bool("notify_reactions");
+  if (formData.has("notify_comments")) patch.notify_comments = bool("notify_comments");
+  if (formData.has("notify_messages")) patch.notify_messages = bool("notify_messages");
+  if (formData.has("notify_group_activity")) patch.notify_group_activity = bool("notify_group_activity");
+  if (formData.has("notify_push")) patch.notify_push = bool("notify_push");
+  if (formData.has("notify_follows")) patch.notify_follows = bool("notify_follows");
+  if (formData.has("notify_pages")) patch.notify_pages = bool("notify_pages");
+
+  if (formData.has("theme")) {
+    const theme = String(formData.get("theme"));
+    if (theme === "light" || theme === "dark" || theme === "system") patch.theme = theme;
+  }
+
+  if (formData.has("color_theme")) {
+    const theme = String(formData.get("color_theme"));
+    if (theme === "follow_site" || THEME_KEYS.includes(theme as ColorTheme)) {
+      patch.color_theme = theme;
+    }
+  }
+
+  if (formData.has("default_post_visibility")) {
+    const value = String(formData.get("default_post_visibility"));
+    if (value === "public" || value === "friends" || value === "only_me") {
+      patch.default_post_visibility = value;
+    }
+  }
+
+  if (formData.has("reduce_motion")) patch.reduce_motion = bool("reduce_motion");
+  if (formData.has("high_contrast")) patch.high_contrast = bool("high_contrast");
+  if (formData.has("density")) {
+    const value = String(formData.get("density"));
+    if (value === "comfortable" || value === "compact") patch.density = value;
+  }
+  if (formData.has("language")) patch.language = String(formData.get("language")).slice(0, 10);
+  if (formData.has("region")) patch.region = String(formData.get("region")).slice(0, 80);
+
+  if (Object.keys(patch).length === 0) return { success: true };
+
+  // The notification and accessibility columns arrive with migration 043.
+  // Before that paste the upsert would fail on the missing column and cost
+  // the reader the rest of their settings as well, so those columns are
+  // checked for first and left out when they are not there yet.
+  const NEW_COLUMNS = [
+    "notify_push",
+    "notify_follows",
+    "notify_pages",
+    "reduce_motion",
+    "high_contrast",
+    "density",
+    "language",
+    "region",
+  ];
+  const { error: probe } = await supabase
+    .from("user_preferences")
+    .select("notify_push, reduce_motion")
+    .eq("user_id", user.id)
+    .limit(1);
+
+  const missing = probe ? NEW_COLUMNS.filter((c) => c in patch) : [];
+  if (missing.length > 0) for (const c of missing) delete patch[c];
+
+  if (Object.keys(patch).length === 0) {
+    return {
+      error:
+        "Those settings need a one-time database update (migration 043) before CONNEXA can store them.",
+    };
+  }
+
+  const { error } = await supabase
+    .from("user_preferences")
+    .upsert({ user_id: user.id, ...patch }, { onConflict: "user_id" });
+
+  if (error) return { error: error.message };
+
+  revalidatePath("/settings");
+  return missing.length > 0
+    ? {
+        success: true,
+        warning:
+          "Your other settings were saved. Some of these need a one-time database update (migration 043) before CONNEXA can store them.",
+      }
+    : { success: true };
+}
+
+/**
+ * Saves who may see the reader's posts and messages.
+ *
+ * These columns arrive with migration 043. Before that paste the statement
+ * would fail and cost the reader the rest of their settings, so the columns
+ * are checked for first.
+ */
+export async function updatePrivacySettings(formData: FormData) {
+  const supabase = await createClient();
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) return { error: "Unauthorized" };
+
+  const allowed: Record<string, string[]> = {
+    who_can_message: ["everyone", "friends", "only_me"],
+    who_can_follow: ["everyone", "friends", "nobody"],
+    story_audience: ["public", "friends"],
+    followers_visibility: ["public", "friends", "only_me"],
+    search_visibility: ["public", "friends", "nobody"],
+    profile_visibility: ["public", "friends", "private"],
+  };
+
+  const patch: Record<string, string> = {};
+  for (const [key, values] of Object.entries(allowed)) {
+    if (!formData.has(key)) continue;
+    const value = String(formData.get(key));
+    if (values.includes(value)) patch[key] = value;
+  }
+
+  if (Object.keys(patch).length === 0) return { success: true };
+
+  const { error: probe } = await supabase
+    .from("profiles")
+    .select("who_can_message")
+    .eq("id", user.id)
+    .limit(1);
+
+  if (probe) {
+    return { error: "Your privacy settings need a one-time database update (migration 043) before CONNEXA can store them." };
+  }
+
+  const { error } = await supabase.from("profiles").update(patch).eq("id", user.id);
+  if (error) return { error: error.message };
+
+  revalidatePath("/settings");
+  return { success: true };
+}
+
+/**
+ * Saves the contact details on the account.
+ *
+ * The email address lives in the authentication system, so it is changed
+ * there and Supabase sends the confirmation. The phone number is kept on the
+ * profile; verifying it by text message needs the phone provider enabled on
+ * the Supabase project, which is an account setting rather than a code
+ * change.
+ */
+export async function updateAccountContact(formData: FormData) {
+  const supabase = await createClient();
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) return { error: "Unauthorized" };
+
+  const phone = (formData.get("phone") as string)?.trim() ?? "";
+  const email = (formData.get("email") as string)?.trim() ?? "";
+
+  if (phone && !/^[+0-9 ()-]{6,20}$/.test(phone)) {
+    return { error: "That phone number does not look right." };
+  }
+
+  if (email && email !== user.email) {
+    const { error } = await supabase.auth.updateUser({ email });
+    if (error) return { error: error.message };
+  }
+
+  const { error: probe } = await supabase
+    .from("profiles")
+    .select("phone")
+    .eq("id", user.id)
+    .limit(1);
+
+  if (!probe) {
+    const { error } = await supabase
+      .from("profiles")
+      .update({ phone: phone || null })
+      .eq("id", user.id);
+    if (error) return { error: error.message };
+  }
+
+  revalidatePath("/settings");
+  return { success: true, emailChanged: !!email && email !== user.email };
+}
+
+/**
+ * Changes the account password.
+ */
+export async function changePassword(formData: FormData) {
+  const supabase = await createClient();
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) return { error: "Unauthorized" };
+
+  const password = (formData.get("password") as string) ?? "";
+  const confirm = (formData.get("confirm_password") as string) ?? "";
+
+  if (password.length < 8) return { error: "The password needs at least 8 characters." };
+  if (password !== confirm) return { error: "The two passwords are not the same." };
+
+  const { error } = await supabase.auth.updateUser({ password });
+  if (error) return { error: error.message };
 
   revalidatePath("/settings");
   return { success: true };

@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { Upload } from "lucide-react";
 import { StoriesTray } from "@/components/stories/StoriesTray";
 import { CreateStory } from "@/components/stories/CreateStory";
-import { StoryViewer } from "@/components/stories/StoryViewer";
+import { useStoryViewer } from "@/components/stories/StoryViewerContext";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { Button } from "@/components/ui/Button";
 import { useActiveStories } from "@/lib/useActiveStories";
@@ -21,12 +21,13 @@ interface StoriesClientProps {
 export function StoriesClient({ stories: initStories, profile, currentUserId, openAuthorId }: StoriesClientProps) {
   const { stories, setStories } = useActiveStories(initStories, currentUserId);
   const [creating, setCreating] = useState(false);
-  const [viewingAuthor, setViewingAuthor] = useState<string | null>(null);
+  // One story viewer for the whole site.
+  const { openStory } = useStoryViewer();
 
   // /stories?author=<id> opens that person's story straight away.
   useEffect(() => {
-    if (openAuthorId) setViewingAuthor(openAuthorId);
-  }, [openAuthorId]);
+    if (openAuthorId) openStory(openAuthorId);
+  }, [openAuthorId, openStory]);
 
   return (
     <div className="space-y-4">
@@ -38,7 +39,7 @@ export function StoriesClient({ stories: initStories, profile, currentUserId, op
         profile={profile}
         currentUserId={currentUserId}
         onCreate={() => setCreating(true)}
-        onOpen={(authorId) => setViewingAuthor(authorId)}
+        onOpen={(authorId) => openStory(authorId)}
       />
 
       {stories.length === 0 && (
@@ -47,20 +48,6 @@ export function StoriesClient({ stories: initStories, profile, currentUserId, op
           title="No active stories"
           description="Stories disappear after 24 hours."
           action={<Button onClick={() => setCreating(true)}>Create story</Button>}
-        />
-      )}
-
-      {/* The viewer opens over the page — no trip to another screen. */}
-      {viewingAuthor && (
-        <StoryViewer
-          stories={stories}
-          currentUserId={currentUserId}
-          startAuthorId={viewingAuthor}
-          onClose={() => setViewingAuthor(null)}
-          onViewed={(storyId) =>
-            setStories((p) => p.map((s) => (s.id === storyId ? { ...s, has_viewed: true } : s)))
-          }
-          onDelete={(storyId) => setStories((p) => p.filter((s) => s.id !== storyId))}
         />
       )}
 

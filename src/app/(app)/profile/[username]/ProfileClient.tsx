@@ -28,8 +28,8 @@ import { AccountBadge } from "@/components/ui/ProBadge";
 import { PeopleListModal, type PeopleKind } from "@/components/profile/PeopleListModal";
 import { UpgradePanel, type UpgradeStatus, type PlanChoice } from "@/components/profile/UpgradePanel";
 import { hasActivePro } from "@/lib/pro";
-import { StoryViewer } from "@/components/stories/StoryViewer";
 import { StoryRing } from "@/components/stories/StoryRing";
+import { useStoryViewer } from "@/components/stories/StoryViewerContext";
 import { refreshStoryRings } from "@/components/layout/StoryRingProvider";
 import { ProfileCompletionBar } from "@/components/profile/ProfileCompletionBar";
 import type { LiveSession, Profile, PostWithAuthor, StoryWithAuthor } from "@/lib/supabase/types";
@@ -79,8 +79,9 @@ export function ProfileClient({
   const [highlightBroken, setHighlightBroken] = useState<string | null>(null);
   const [watching, setWatching] = useState(false);
   const [storyOpen, setStoryOpen] = useState(false);
-  const [storyViewing, setStoryViewing] = useState(false);
   const [profileStories, setProfileStories] = useState<StoryWithAuthor[]>(initialStories);
+  // One story viewer for the whole site — the profile opens stories through it.
+  const { openStory } = useStoryViewer();
   const [listKind, setListKind] = useState<PeopleKind | null>(null);
   // The header numbers move with the actions taken on this page, so they stay
   // truthful between server renders.
@@ -298,7 +299,7 @@ export function ProfileClient({
               <button
                 type="button"
                 onClick={() => {
-                  if (profileStories.length > 0) setStoryViewing(true);
+                  if (profileStories.length > 0) openStory(profile.id);
                   else if (isOwn) setStoryOpen(true);
                 }}
                 className="block w-24 h-24 rounded-full border-4 overflow-hidden"
@@ -602,19 +603,6 @@ export function ProfileClient({
           authorName={profile.display_name}
           viewerId={currentProfile?.id ?? null}
           onClose={() => setWatching(false)}
-        />
-      )}
-
-      {storyViewing && profileStories.length > 0 && (
-        <StoryViewer
-          stories={profileStories}
-          currentUserId={currentProfile?.id ?? profile.id}
-          startAuthorId={profile.id}
-          onClose={() => setStoryViewing(false)}
-          onViewed={(storyId) =>
-            setProfileStories((p) => p.map((s) => (s.id === storyId ? { ...s, has_viewed: true } : s)))
-          }
-          onDelete={(storyId) => setProfileStories((p) => p.filter((s) => s.id !== storyId))}
         />
       )}
 

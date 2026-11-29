@@ -1,19 +1,34 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useTheme } from "next-themes";
 import {
-  Shield, Bell, User, Trash2, LogOut, Eye, Palette,
-  FileText, Users, BookOpen, Info, Heart, ChevronDown, Check, SlidersHorizontal,
+  Shield, Bell, User, Trash2, LogOut, Eye, Palette, KeyRound,
+  FileText, Users, BookOpen, Info, Heart, Globe, Languages, Database,
+  Monitor, Lock, SlidersHorizontal,
 } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Avatar } from "@/components/ui/Avatar";
 import { ConfirmDialog } from "@/components/ui/Modal";
+import { Toggle, SettingSelect } from "@/components/ui/Toggle";
 import { toggleBlock } from "@/lib/actions/friends";
-import { updatePreferences, requestAccountDeletion } from "@/lib/actions/profile";
+import {
+  updatePreferences,
+  updatePrivacySettings,
+  updateAccountContact,
+  changePassword,
+  requestAccountDeletion,
+} from "@/lib/actions/profile";
 import { setVisitActivityHidden } from "@/lib/actions/pro";
-import type { Profile, UserPreferences, UserBlock, SiteContent } from "@/lib/supabase/types";
+import { THEME_CHOICES } from "@/lib/themes";
+import type {
+  Profile,
+  UserPreferences,
+  UserBlock,
+  SiteContent,
+  ColorTheme,
+} from "@/lib/supabase/types";
 import toast from "react-hot-toast";
 import { createClient } from "@/lib/supabase/client";
 import { useRouter } from "next/navigation";
@@ -26,26 +41,95 @@ interface SettingsClientProps {
   blockedUsers: BlockWithProfile[];
   email: string;
   siteContent: Record<string, SiteContent>;
+  /** The palettes the admin has opened to readers. */
+  availableThemes: string[];
 }
 
-type Section = "account" | "notifications" | "privacy" | "appearance" | "blocked" | "terms" | "rules" | "privacy_policy" | "about" | "credits" | "danger";
+type Section =
+  | "account"
+  | "privacy"
+  | "audience"
+  | "notifications"
+  | "appearance"
+  | "additional"
+  | "terms"
+  | "rules"
+  | "privacy_policy"
+  | "about"
+  | "credits";
 
-export function SettingsClient({ profile, preferences: initPrefs, blockedUsers: initBlocked, email, siteContent }: SettingsClientProps) {
+type Prefs = {
+  notify_friend_requests: boolean;
+  notify_reactions: boolean;
+  notify_comments: boolean;
+  notify_messages: boolean;
+  notify_group_activity: boolean;
+  notify_push: boolean;
+  notify_follows: boolean;
+  notify_pages: boolean;
+  default_post_visibility: "public" | "friends" | "only_me";
+  theme: "light" | "dark" | "system";
+  color_theme: ColorTheme;
+  reduce_motion: boolean;
+  high_contrast: boolean;
+  density: "comfortable" | "compact";
+  language: string;
+  region: string;
+};
+
+type Audience = {
+  who_can_message: "everyone" | "friends" | "only_me";
+  who_can_follow: "everyone" | "friends" | "nobody";
+  story_audience: "public" | "friends";
+  followers_visibility: "public" | "friends" | "only_me";
+  search_visibility: "public" | "friends" | "nobody";
+  profile_visibility: "public" | "friends" | "private";
+};
+
+const DEFAULT_PREFS: Prefs = {
+  notify_friend_requests: true,
+  notify_reactions: true,
+  notify_comments: true,
+  notify_messages: true,
+  notify_group_activity: true,
+  notify_push: true,
+  notify_follows: true,
+  notify_pages: true,
+  default_post_visibility: "public",
+  theme: "system",
+  color_theme: "follow_site",
+  reduce_motion: false,
+  high_contrast: false,
+  density: "comfortable",
+  language: "en",
+  region: "",
+};
+
+const DEFAULT_AUDIENCE: Audience = {
+  who_can_message: "friends",
+  who_can_follow: "everyone",
+  story_audience: "friends",
+  followers_visibility: "public",
+  search_visibility: "public",
+  profile_visibility: "public",
+};
+
+export function SettingsClient({
+  profile,
+  preferences: initPrefs,
+  blockedUsers: initBlocked,
+  email,
+  siteContent,
+  availableThemes,
+}: SettingsClientProps) {
   const router = useRouter();
   const { setTheme } = useTheme();
+
   const [section, setSection] = useState<Section>("account");
   const [blocked, setBlocked] = useState(initBlocked);
-  const defaultPrefs = {
-    notify_friend_requests: true,
-    notify_reactions: true,
-    notify_comments: true,
-    notify_messages: true,
-    notify_group_activity: true,
-    default_post_visibility: "public" as "public" | "friends" | "only_me",
-    theme: "system" as "light" | "dark" | "system",
-  };
-  const [prefs, setPrefs] = useState({
-    ...defaultPrefs,
+
+  const [prefs, setPrefs] = useState<Prefs>(() => ({
+    ...DEFAULT_PREFS,
     ...(initPrefs
       ? {
           notify_friend_requests: initPrefs.notify_friend_requests,
@@ -53,46 +137,132 @@ export function SettingsClient({ profile, preferences: initPrefs, blockedUsers: 
           notify_comments: initPrefs.notify_comments,
           notify_messages: initPrefs.notify_messages,
           notify_group_activity: initPrefs.notify_group_activity,
-          default_post_visibility: initPrefs.default_post_visibility as "public" | "friends" | "only_me",
-          theme: initPrefs.theme as "light" | "dark" | "system",
+          notify_push: initPrefs.notify_push ?? true,
+          notify_follows: initPrefs.notify_follows ?? true,
+          notify_pages: initPrefs.notify_pages ?? true,
+          default_post_visibility: initPrefs.default_post_visibility,
+          theme: initPrefs.theme,
+          color_theme: initPrefs.color_theme,
+          reduce_motion: initPrefs.reduce_motion ?? false,
+          high_contrast: initPrefs.high_contrast ?? false,
+          density: initPrefs.density ?? "comfortable",
+          language: initPrefs.language ?? "en",
+          region: initPrefs.region ?? "",
         }
       : {}),
-  });
-  const [savingPrefs, setSavingPrefs] = useState(false);
+  }));
+
+  const [audience, setAudience] = useState<Audience>(() => ({
+    ...DEFAULT_AUDIENCE,
+    who_can_message: (profile.who_can_message ?? DEFAULT_AUDIENCE.who_can_message) as Audience["who_can_message"],
+    who_can_follow: (profile.who_can_follow ?? DEFAULT_AUDIENCE.who_can_follow) as Audience["who_can_follow"],
+    story_audience: (profile.story_audience ?? DEFAULT_AUDIENCE.story_audience) as Audience["story_audience"],
+    followers_visibility: (profile.followers_visibility ?? DEFAULT_AUDIENCE.followers_visibility) as Audience["followers_visibility"],
+    search_visibility: (profile.search_visibility ?? DEFAULT_AUDIENCE.search_visibility) as Audience["search_visibility"],
+    profile_visibility: profile.profile_visibility,
+  }));
+
+  const [phone, setPhone] = useState(profile.phone ?? "");
+  const [emailDraft, setEmailDraft] = useState(email);
   const [hideVisits, setHideVisits] = useState(!!profile.hide_visit_activity);
   const [savingVisits, setSavingVisits] = useState(false);
+  const [savingPrefs, setSavingPrefs] = useState(false);
+  const [savingAudience, setSavingAudience] = useState(false);
+  const [savingAccount, setSavingAccount] = useState(false);
+  const [savingPassword, setSavingPassword] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [confirmLogout, setConfirmLogout] = useState(false);
   const [deletingAccount, setDeletingAccount] = useState(false);
+  const [busySessions, setBusySessions] = useState(false);
 
-  const mainNav: { key: Section; label: string; icon: React.ReactNode }[] = [
-    { key: "account",       label: "Account",         icon: <User className="w-4 h-4" /> },
-    { key: "notifications", label: "Notifications",   icon: <Bell className="w-4 h-4" /> },
-    { key: "privacy",       label: "Privacy",         icon: <Eye className="w-4 h-4" /> },
-    { key: "appearance",    label: "Appearance",      icon: <Palette className="w-4 h-4" /> },
-    { key: "blocked",       label: "Blocked users",   icon: <Shield className="w-4 h-4" /> },
-    { key: "danger",        label: "Danger zone",     icon: <Trash2 className="w-4 h-4 text-red-500" /> },
-  ];
-  const infoNav: { key: Section; label: string; icon: React.ReactNode; contentKey: string }[] = [
-    { key: "terms",          label: "Terms of Service", icon: <FileText className="w-4 h-4" />,    contentKey: "terms" },
-    { key: "rules",          label: "Community Rules",  icon: <Users className="w-4 h-4" />,        contentKey: "rules" },
-    { key: "privacy_policy", label: "Privacy Policy",   icon: <BookOpen className="w-4 h-4" />,     contentKey: "privacy" },
-    { key: "about",          label: "About CONNEXA",    icon: <Info className="w-4 h-4" />,         contentKey: "about" },
-    { key: "credits",        label: "Credits",          icon: <Heart className="w-4 h-4" />,        contentKey: "credits" },
+  // The colour the reader picked is put on the page straight away; the server
+  // puts the same colour on the next full load.
+  useEffect(() => {
+    if (prefs.color_theme === "follow_site") return;
+    document.documentElement.setAttribute("data-theme", prefs.color_theme);
+  }, [prefs.color_theme]);
+
+  const palettes = useMemo(
+    () => THEME_CHOICES.filter((t) => availableThemes.includes(t.key)),
+    [availableThemes]
+  );
+
+  const nav: { group: string; items: { key: Section; label: string; icon: React.ReactNode }[] }[] = [
+    {
+      group: "Account",
+      items: [
+        { key: "account", label: "Account", icon: <User className="w-4 h-4" /> },
+        { key: "privacy", label: "Privacy & security", icon: <Lock className="w-4 h-4" /> },
+        { key: "audience", label: "Audience & visibility", icon: <Eye className="w-4 h-4" /> },
+      ],
+    },
+    {
+      group: "Preferences",
+      items: [
+        { key: "notifications", label: "Notifications", icon: <Bell className="w-4 h-4" /> },
+        { key: "appearance", label: "Appearance & accessibility", icon: <Palette className="w-4 h-4" /> },
+        { key: "additional", label: "Additional", icon: <SlidersHorizontal className="w-4 h-4" /> },
+      ],
+    },
+    {
+      group: "Help & information",
+      items: [
+        { key: "terms", label: "Terms of Service", icon: <FileText className="w-4 h-4" /> },
+        { key: "rules", label: "Community Rules", icon: <Users className="w-4 h-4" /> },
+        { key: "privacy_policy", label: "Privacy Policy", icon: <BookOpen className="w-4 h-4" /> },
+        { key: "about", label: "About CONNEXA", icon: <Info className="w-4 h-4" /> },
+        { key: "credits", label: "Credits", icon: <Heart className="w-4 h-4" /> },
+      ],
+    },
   ];
 
-  async function handleSavePrefs(extra?: Record<string, string>) {
+  async function savePrefs(fields: (keyof Prefs)[], message = "Settings saved.") {
     setSavingPrefs(true);
     const fd = new FormData();
-    Object.entries(prefs).forEach(([k, v]) => fd.set(k, String(v)));
-    if (extra) Object.entries(extra).forEach(([k, v]) => fd.set(k, v));
+    for (const key of fields) fd.set(key, String(prefs[key]));
     const res = await updatePreferences(fd);
     setSavingPrefs(false);
-    if (res.error) toast.error(res.error);
-    else {
-      toast.success("Preferences saved!");
-      router.refresh();
-    }
+    if (res.error) { toast.error(res.error); return; }
+    // Some of these choices need the one-time database update; say so rather
+    // than pretending they were stored.
+    if (res.warning) toast(res.warning, { icon: "⚠️", duration: 6000 });
+    else toast.success(message);
+    router.refresh();
+  }
+
+  async function saveAudience() {
+    setSavingAudience(true);
+    const fd = new FormData();
+    Object.entries(audience).forEach(([k, v]) => fd.set(k, String(v)));
+    const res = await updatePrivacySettings(fd);
+    setSavingAudience(false);
+    if (res.error) { toast.error(res.error); return; }
+    toast.success("Audience settings saved.");
+    router.refresh();
+  }
+
+  async function saveAccount() {
+    setSavingAccount(true);
+    const fd = new FormData();
+    fd.set("email", emailDraft);
+    fd.set("phone", phone);
+    const res = await updateAccountContact(fd);
+    setSavingAccount(false);
+    if (res.error) { toast.error(res.error); return; }
+    toast.success(
+      res.emailChanged
+        ? "Check your inbox to confirm the new email address."
+        : "Account details saved."
+    );
+    router.refresh();
+  }
+
+  async function savePassword(fd: FormData) {
+    setSavingPassword(true);
+    const res = await changePassword(fd);
+    setSavingPassword(false);
+    if (res.error) { toast.error(res.error); return; }
+    toast.success("Password changed.");
   }
 
   async function handleUnblock(userId: string) {
@@ -118,6 +288,27 @@ export function SettingsClient({ profile, preferences: initPrefs, blockedUsers: 
     router.push("/");
   }
 
+  async function signOutOtherDevices() {
+    setBusySessions(true);
+    const supabase = createClient();
+    const { error } = await supabase.auth.signOut({ scope: "others" });
+    setBusySessions(false);
+    if (error) { toast.error(error.message); return; }
+    toast.success("Every other device has been signed out.");
+  }
+
+  async function togglePush(on: boolean) {
+    if (on && typeof window !== "undefined" && "Notification" in window) {
+      const permission = await Notification.requestPermission();
+      if (permission !== "granted") {
+        toast.error("Your browser would not allow notifications. You can change that in the site settings.");
+        return;
+      }
+    }
+    setPrefs((p) => ({ ...p, notify_push: on }));
+    await savePrefs(["notify_push"], on ? "Push notifications are on." : "Push notifications are off.");
+  }
+
   function renderContent(contentKey: string, fallbackTitle: string) {
     const c = siteContent[contentKey];
     return (
@@ -139,172 +330,589 @@ export function SettingsClient({ profile, preferences: initPrefs, blockedUsers: 
     <div className="space-y-4">
       <h1 className="text-2xl font-extrabold text-[var(--text-primary)]">Settings</h1>
 
-      <SettingsMenu groups={[
-        { key: "account-prefs", label: "Account", icon: <User className="w-4 h-4" />, items: mainNav.filter((i) => i.key === "account" || i.key === "blocked" || i.key === "danger") },
-        { key: "preferences", label: "Preferences", icon: <SlidersHorizontal className="w-4 h-4" />, items: mainNav.filter((i) => i.key === "notifications" || i.key === "privacy" || i.key === "appearance") },
-        { key: "information", label: "Help & information", icon: <Info className="w-4 h-4" />, items: infoNav },
-      ]} section={section} onSelect={setSection} />
-
-      <div className="pt-1">
-          {section === "account" && (
-            <div className="card p-6 space-y-4">
-              <h2 className="font-bold text-lg text-[var(--text-primary)]">Account</h2>
-              <div className="flex items-center gap-4 p-4 bg-[var(--bg)] rounded-xl">
-                <Avatar src={profile.avatar_url} name={profile.display_name} size={56} userId={profile.id} />
-                <div>
-                  <p className="font-semibold text-[var(--text-primary)]">{profile.display_name}</p>
-                  <p className="text-sm text-[var(--text-secondary)]">@{profile.username}</p>
-                  <p className="text-sm text-[var(--text-secondary)]">{email}</p>
+      <div className="grid gap-6 md:grid-cols-[15rem_1fr] items-start">
+        {/* The categories, down the side on a wide screen and as a strip on a
+            narrow one. */}
+        <nav className="card p-2 md:sticky md:top-20">
+          <div className="flex md:flex-col gap-3 md:gap-4 overflow-x-auto md:overflow-visible">
+            {nav.map((group) => (
+              <div key={group.group} className="min-w-max md:min-w-0">
+                <p className="hidden md:block px-3 pb-1 text-[11px] font-semibold uppercase tracking-wide text-[var(--text-secondary)]">
+                  {group.group}
+                </p>
+                <div className="flex md:flex-col gap-1">
+                  {group.items.map((item) => (
+                    <button
+                      key={item.key}
+                      type="button"
+                      onClick={() => setSection(item.key)}
+                      aria-current={section === item.key ? "page" : undefined}
+                      className={`flex items-center gap-2.5 px-3 py-2 rounded-xl text-sm font-medium text-left transition-colors whitespace-nowrap ${
+                        section === item.key
+                          ? "bg-[rgb(var(--a-800))] text-white"
+                          : "text-[var(--text-primary)] hover:bg-[var(--border)]"
+                      }`}
+                    >
+                      {item.icon}
+                      {item.label}
+                    </button>
+                  ))}
                 </div>
               </div>
-              <Link href="/settings/profile" className="btn-primary inline-flex items-center gap-2">
-                <User className="w-4 h-4" /> Edit profile
-              </Link>
-              <div className="pt-3 border-t" style={{ borderColor: "var(--border)" }}>
-                <button onClick={() => setConfirmLogout(true)}
-                  className="inline-flex items-center gap-2 text-sm font-medium text-red-500 hover:underline">
-                  <LogOut className="w-4 h-4" /> Log out
-                </button>
+            ))}
+          </div>
+        </nav>
+
+        <div className="min-w-0 space-y-4">
+          {section === "account" && (
+            <div className="card p-6 space-y-5">
+              <h2 className="font-bold text-lg text-[var(--text-primary)]">Account</h2>
+
+              <div className="flex flex-wrap items-center gap-4 p-4 bg-[var(--bg)] rounded-xl">
+                <Avatar src={profile.avatar_url} name={profile.display_name} size={56} userId={profile.id} />
+                <div className="min-w-0">
+                  <p className="font-semibold text-[var(--text-primary)] truncate">{profile.display_name}</p>
+                  <p className="text-sm text-[var(--text-secondary)]">@{profile.username}</p>
+                  <p className="text-sm text-[var(--text-secondary)] truncate">{email}</p>
+                </div>
+                <Link href="/settings/profile" className="btn-ghost ml-auto text-sm flex items-center gap-2">
+                  <User className="w-4 h-4" /> Edit profile
+                </Link>
+              </div>
+
+              <div className="border-t pt-4" style={{ borderColor: "var(--border)" }}>
+                <h3 className="font-semibold text-[var(--text-primary)]">Personal information</h3>
+                <p className="text-xs text-[var(--text-secondary)] mt-0.5 mb-3">
+                  Your display name, handle and picture live on your profile. This is the contact
+                  details CONNEXA uses to reach you.
+                </p>
+
+                <div className="space-y-3">
+                  <div>
+                    <label className="label" htmlFor="set-email">Email address</label>
+                    <input
+                      id="set-email"
+                      className="input"
+                      type="email"
+                      value={emailDraft}
+                      onChange={(e) => setEmailDraft(e.target.value)}
+                    />
+                    <p className="text-xs text-[var(--text-secondary)] mt-1">
+                      Changing it sends a confirmation link to the new address.
+                    </p>
+                  </div>
+
+                  <div>
+                    <label className="label" htmlFor="set-phone">Phone number</label>
+                    <input
+                      id="set-phone"
+                      className="input"
+                      type="tel"
+                      placeholder="+234 800 000 0000"
+                      value={phone}
+                      onChange={(e) => setPhone(e.target.value)}
+                    />
+                    <p className="text-xs text-[var(--text-secondary)] mt-1">
+                      Kept on your account so you can be reached. Confirming it by text message
+                      needs the phone provider turned on for this site.
+                    </p>
+                  </div>
+                </div>
+
+                <Button className="mt-4" onClick={() => void saveAccount()} loading={savingAccount}>
+                  Save contact details
+                </Button>
+              </div>
+
+              <div className="border-t pt-4" style={{ borderColor: "var(--border)" }}>
+                <h3 className="font-semibold text-[var(--text-primary)] flex items-center gap-2">
+                  <KeyRound className="w-4 h-4" /> Password
+                </h3>
+                <p className="text-xs text-[var(--text-secondary)] mt-0.5 mb-3">
+                  Choose something at least eight characters long.
+                </p>
+                <form action={savePassword} className="space-y-3 max-w-sm">
+                  <input type="password" name="password" placeholder="New password" className="input" autoComplete="new-password" />
+                  <input type="password" name="confirm_password" placeholder="Repeat the new password" className="input" autoComplete="new-password" />
+                  <Button type="submit" variant="secondary" loading={savingPassword}>Change password</Button>
+                </form>
+              </div>
+
+              <div className="border-t pt-4" style={{ borderColor: "var(--border)" }}>
+                <h3 className="font-semibold text-[var(--text-primary)]">Account management</h3>
+                <p className="text-xs text-[var(--text-secondary)] mt-0.5 mb-3">
+                  Sign out of this device, or close the account for good.
+                </p>
+                <div className="flex flex-wrap gap-3">
+                  <Button variant="ghost" icon={<LogOut className="w-4 h-4" />} onClick={() => setConfirmLogout(true)}>
+                    Log out
+                  </Button>
+                  <Button variant="danger" icon={<Trash2 className="w-4 h-4" />} onClick={() => setConfirmDelete(true)}>
+                    Request account deletion
+                  </Button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {section === "privacy" && (
+            <div className="card p-6 space-y-5">
+              <h2 className="font-bold text-lg text-[var(--text-primary)]">Privacy & security</h2>
+
+              <div>
+                <h3 className="font-semibold text-[var(--text-primary)]">Who can reach you</h3>
+                <SettingSelect
+                  label="Who can send you messages"
+                  description="Nobody can write to you unless you allow it."
+                  value={audience.who_can_message}
+                  onChange={(v) => setAudience((p) => ({ ...p, who_can_message: v as Audience["who_can_message"] }))}
+                  options={[
+                    { value: "everyone", label: "Everyone on CONNEXA" },
+                    { value: "friends", label: "My friends" },
+                    { value: "only_me", label: "Nobody but me" },
+                  ]}
+                />
+                <SettingSelect
+                  label="Who can follow you"
+                  description="Requests from strangers still have to be accepted."
+                  value={audience.who_can_follow}
+                  onChange={(v) => setAudience((p) => ({ ...p, who_can_follow: v as Audience["who_can_follow"] }))}
+                  options={[
+                    { value: "everyone", label: "Everyone" },
+                    { value: "friends", label: "My friends" },
+                    { value: "nobody", label: "Nobody" },
+                  ]}
+                />
+              </div>
+
+              <div className="border-t pt-4" style={{ borderColor: "var(--border)" }}>
+                <h3 className="font-semibold text-[var(--text-primary)]">Security</h3>
+                <div className="flex flex-wrap items-center justify-between gap-3 py-2">
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium text-[var(--text-primary)]">Login sessions</p>
+                    <p className="text-xs text-[var(--text-secondary)] mt-0.5">
+                      Sign out everywhere except this device.
+                    </p>
+                  </div>
+                  <Button variant="secondary" size="sm" loading={busySessions} onClick={() => void signOutOtherDevices()}>
+                    Sign out other devices
+                  </Button>
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-3 py-2">
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium text-[var(--text-primary)]">Password</p>
+                    <p className="text-xs text-[var(--text-secondary)] mt-0.5">
+                      Change it from the Account section.
+                    </p>
+                  </div>
+                  <button type="button" onClick={() => setSection("account")} className="btn-ghost text-sm">
+                    Go to Account
+                  </button>
+                </div>
+              </div>
+
+              <div className="border-t pt-4" style={{ borderColor: "var(--border)" }}>
+                <h3 className="font-semibold text-[var(--text-primary)] flex items-center gap-2">
+                  <Shield className="w-4 h-4" /> Blocking and restrictions
+                </h3>
+                <p className="text-xs text-[var(--text-secondary)] mt-0.5 mb-3">
+                  People you block cannot find you, message you or comment on your posts.
+                </p>
+                {blocked.length === 0 ? (
+                  <p className="text-sm text-[var(--text-secondary)]">You haven&apos;t blocked anyone.</p>
+                ) : (
+                  <div className="space-y-3">
+                    {blocked.map((b) => (
+                      <div key={b.id} className="flex items-center gap-3 p-3 bg-[var(--bg)] rounded-xl">
+                        <Avatar src={b.blocked.avatar_url} name={b.blocked.display_name} size={40} userId={b.blocked.id} username={b.blocked.username} />
+                        <div className="flex-1 min-w-0">
+                          <p className="font-semibold text-sm truncate">{b.blocked.display_name}</p>
+                          <p className="text-xs text-[var(--text-secondary)]">@{b.blocked.username}</p>
+                        </div>
+                        <Button size="sm" variant="ghost" onClick={() => handleUnblock(b.blocked_id)}>Unblock</Button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="border-t pt-4" style={{ borderColor: "var(--border)" }}>
+                <Toggle
+                  label="Keep my profile visits private"
+                  description="PRO analytics counts how many people open a profile, never who they are. Switch this off and your own visits stop being counted for anybody else."
+                  on={hideVisits}
+                  disabled={savingVisits}
+                  onChange={async (next) => {
+                    setSavingVisits(true);
+                    const result = await setVisitActivityHidden(next);
+                    setSavingVisits(false);
+                    if ("error" in result) { toast.error(result.error); return; }
+                    setHideVisits(next);
+                    toast.success(next ? "Your visits are no longer counted." : "Your visits count again.");
+                  }}
+                />
+              </div>
+            </div>
+          )}
+
+          {section === "audience" && (
+            <div className="card p-6 space-y-5">
+              <h2 className="font-bold text-lg text-[var(--text-primary)]">Audience & visibility</h2>
+              <p className="text-sm text-[var(--text-secondary)]">
+                Who sees what you publish. Every one of these is saved to your account.
+              </p>
+
+              <SettingSelect
+                label="Default post visibility"
+                description="New posts start with this audience. You can still change it per post."
+                value={prefs.default_post_visibility}
+                onChange={(v) => setPrefs((p) => ({ ...p, default_post_visibility: v as Prefs["default_post_visibility"] }))}
+                options={[
+                  { value: "public", label: "Public — anyone can see my posts" },
+                  { value: "friends", label: "Friends only" },
+                  { value: "only_me", label: "Only me" },
+                ]}
+              />
+
+              <SettingSelect
+                label="Story audience"
+                description="Who may watch your stories."
+                value={audience.story_audience}
+                onChange={(v) => setAudience((p) => ({ ...p, story_audience: v as Audience["story_audience"] }))}
+                options={[
+                  { value: "public", label: "Anyone on CONNEXA" },
+                  { value: "friends", label: "My friends only" },
+                ]}
+              />
+
+              <SettingSelect
+                label="Profile visibility"
+                description="Who can open your profile and see your details."
+                value={audience.profile_visibility}
+                onChange={(v) => setAudience((p) => ({ ...p, profile_visibility: v as Audience["profile_visibility"] }))}
+                options={[
+                  { value: "public", label: "Public" },
+                  { value: "friends", label: "Friends only" },
+                  { value: "private", label: "Private" },
+                ]}
+              />
+
+              <SettingSelect
+                label="Followers and friends visibility"
+                description="Who sees the people and the numbers on your profile."
+                value={audience.followers_visibility}
+                onChange={(v) => setAudience((p) => ({ ...p, followers_visibility: v as Audience["followers_visibility"] }))}
+                options={[
+                  { value: "public", label: "Anyone" },
+                  { value: "friends", label: "My friends" },
+                  { value: "only_me", label: "Nobody but me" },
+                ]}
+              />
+
+              <SettingSelect
+                label="Search visibility"
+                description="Whether you turn up when somebody searches for your name."
+                value={audience.search_visibility}
+                onChange={(v) => setAudience((p) => ({ ...p, search_visibility: v as Audience["search_visibility"] }))}
+                options={[
+                  { value: "public", label: "Anyone can find me" },
+                  { value: "friends", label: "Only my friends can find me" },
+                  { value: "nobody", label: "Nobody can find me" },
+                ]}
+              />
+
+              <div className="flex flex-wrap gap-3">
+                <Button onClick={() => void saveAudience()} loading={savingAudience}>Save audience</Button>
+                <Button
+                  variant="ghost"
+                  onClick={() => void savePrefs(["default_post_visibility"], "Default post visibility saved.")}
+                  loading={savingPrefs}
+                >
+                  Save default post visibility
+                </Button>
               </div>
             </div>
           )}
 
           {section === "notifications" && (
-            <div className="card p-6 space-y-4">
+            <div className="card p-6 space-y-5">
               <h2 className="font-bold text-lg text-[var(--text-primary)]">Notifications</h2>
-              {[
-                { key: "notify_friend_requests" as const, label: "Friend requests" },
-                { key: "notify_reactions" as const,        label: "Reactions to my posts" },
-                { key: "notify_comments" as const,         label: "Comments on my posts" },
-                { key: "notify_messages" as const,         label: "New messages" },
-                { key: "notify_group_activity" as const,   label: "Group activity" },
-              ].map(({ key, label }) => (
-                <div key={key} className="flex items-center justify-between gap-4 py-1">
-                  <span className="text-sm text-[var(--text-primary)]">{label}</span>
-                  <button type="button" aria-pressed={prefs[key]}
-                    className={`relative w-10 h-6 rounded-full transition-colors cursor-pointer ${prefs[key] ? "bg-[rgb(var(--a-800))]" : "bg-[var(--border)]"}`}
-                    onClick={() => setPrefs((p) => ({ ...p, [key]: !p[key] }))}>
-                    <span className={`absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white shadow transition-transform ${prefs[key] ? "translate-x-4" : ""}`} />
-                  </button>
-                </div>
-              ))}
-              <Button onClick={() => handleSavePrefs()} loading={savingPrefs}>Save</Button>
-            </div>
-          )}
+              <p className="text-sm text-[var(--text-secondary)]">
+                Choose what CONNEXA tells you about. Everything here is saved to your account.
+              </p>
 
-          {section === "privacy" && (
-            <div className="card p-6 space-y-4">
-              <h2 className="font-bold text-lg text-[var(--text-primary)]">Privacy</h2>
-              <div>
-                <label className="label">Default post visibility</label>
-                <select className="input" value={prefs.default_post_visibility}
-                  onChange={(e) => setPrefs((p) => ({ ...p, default_post_visibility: e.target.value as "public" | "friends" | "only_me" }))}>
-                  <option value="public">Public — anyone can see my posts</option>
-                  <option value="friends">Friends only</option>
-                  <option value="only_me">Only me</option>
-                </select>
+              <div className="divide-y" style={{ borderColor: "var(--border)" }}>
+                <Toggle
+                  label="Push notifications on this device"
+                  description="Your browser will ask permission before anything is shown."
+                  on={prefs.notify_push}
+                  onChange={(v) => void togglePush(v)}
+                />
+                <Toggle
+                  label="Messages"
+                  description="A new message in any chat."
+                  on={prefs.notify_messages}
+                  onChange={(v) => setPrefs((p) => ({ ...p, notify_messages: v }))}
+                />
+                <Toggle
+                  label="Friend requests"
+                  description="Somebody wants to connect."
+                  on={prefs.notify_friend_requests}
+                  onChange={(v) => setPrefs((p) => ({ ...p, notify_friend_requests: v }))}
+                />
+                <Toggle
+                  label="Comments"
+                  description="Somebody comments on a post of yours."
+                  on={prefs.notify_comments}
+                  onChange={(v) => setPrefs((p) => ({ ...p, notify_comments: v }))}
+                />
+                <Toggle
+                  label="Reactions to my posts"
+                  description="A reaction on your own post."
+                  on={prefs.notify_reactions}
+                  onChange={(v) => setPrefs((p) => ({ ...p, notify_reactions: v }))}
+                />
+                <Toggle
+                  label="Follow notifications"
+                  description="Somebody starts following you."
+                  on={prefs.notify_follows}
+                  onChange={(v) => setPrefs((p) => ({ ...p, notify_follows: v }))}
+                />
+                <Toggle
+                  label="Page notifications"
+                  description="A page you follow publishes something."
+                  on={prefs.notify_pages}
+                  onChange={(v) => setPrefs((p) => ({ ...p, notify_pages: v }))}
+                />
+                <Toggle
+                  label="Group activity"
+                  description="Something happens in a group you belong to."
+                  on={prefs.notify_group_activity}
+                  onChange={(v) => setPrefs((p) => ({ ...p, notify_group_activity: v }))}
+                />
               </div>
-              <div>
-                <label className="label">Profile visibility</label>
-                <p className="text-sm text-[var(--text-secondary)] mb-2">Change in <Link href="/settings/profile" className="text-[rgb(var(--a-800))] dark:text-[rgb(var(--b-400))] hover:underline">Edit Profile</Link>.</p>
-              </div>
-              <div className="pt-4 border-t" style={{ borderColor: "var(--border)" }}>
-                <label className="label">Profile visit activity</label>
-                <p className="text-sm text-[var(--text-secondary)] mb-3">
-                  PRO analytics counts how many people open a profile, never who they are. Switch this off and your
-                  own visits stop being counted for anybody else — their totals simply stop rising because of you.
-                </p>
-                <div className="flex items-center gap-3">
-                  <button type="button" role="switch" aria-checked={hideVisits} aria-label="Keep my profile visits private"
-                    disabled={savingVisits}
-                    onClick={async () => {
-                      const next = !hideVisits;
-                      setSavingVisits(true);
-                      const result = await setVisitActivityHidden(next);
-                      setSavingVisits(false);
-                      if ("error" in result) { toast.error(result.error); return; }
-                      setHideVisits(next);
-                      toast.success(next ? "Your visits are no longer counted." : "Your visits count again.");
-                    }}
-                    className="relative w-11 h-6 rounded-full transition-colors flex-shrink-0 disabled:opacity-50"
-                    style={{ backgroundColor: hideVisits ? "rgb(var(--a-800))" : "var(--border)" }}>
-                    <span className="absolute top-0.5 w-5 h-5 rounded-full bg-white transition-all" style={{ left: hideVisits ? "1.5rem" : "0.125rem" }} />
-                  </button>
-                  <span className="text-sm text-[var(--text-primary)]">
-                    {hideVisits ? "My visits are private" : "My visits are counted"}
-                  </span>
-                </div>
-              </div>
-              <Button onClick={() => handleSavePrefs()} loading={savingPrefs}>Save</Button>
+
+              <Button
+                onClick={() =>
+                  void savePrefs([
+                    "notify_push", "notify_messages", "notify_friend_requests",
+                    "notify_comments", "notify_reactions", "notify_follows",
+                    "notify_pages", "notify_group_activity",
+                  ])
+                }
+                loading={savingPrefs}
+              >
+                Save notifications
+              </Button>
             </div>
           )}
 
           {section === "appearance" && (
-            <div className="card p-6 space-y-4">
-              <h2 className="font-bold text-lg text-[var(--text-primary)]">Appearance</h2>
-              <p className="text-sm text-[var(--text-secondary)]">
-                CONNEXA keeps one colour scheme for everyone, set under Admin → Appearance. Here you only choose
-                whether the site reads light or dark to you.
-              </p>
+            <div className="card p-6 space-y-5">
+              <h2 className="font-bold text-lg text-[var(--text-primary)]">Appearance & accessibility</h2>
+
               <div>
-                <label className="label">Mode</label>
-                <div className="flex gap-2">
+                <h3 className="font-semibold text-[var(--text-primary)]">Colour theme</h3>
+                <p className="text-xs text-[var(--text-secondary)] mt-0.5 mb-3">
+                  Your choice is yours alone — nobody else on CONNEXA sees it.
+                </p>
+
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setPrefs((p) => ({ ...p, color_theme: "follow_site" }))}
+                    className={`card p-3 text-left transition-all ${
+                      prefs.color_theme === "follow_site"
+                        ? "ring-2 ring-brand-green-600"
+                        : "hover:ring-1 hover:ring-[var(--border)]"
+                    }`}
+                  >
+                    <span className="flex items-center gap-1.5 mb-2">
+                      <span className="w-6 h-6 rounded-lg bg-[var(--border)]" />
+                      <span className="w-6 h-6 rounded-lg bg-[var(--brand-gold)]" />
+                    </span>
+                    <span className="text-sm font-semibold text-[var(--text-primary)]">Site default</span>
+                    <span className="block text-xs text-[var(--text-secondary)] mt-0.5">
+                      Follow whatever the site is set to.
+                    </span>
+                  </button>
+
+                  {palettes.map((t) => (
+                    <button
+                      key={t.key}
+                      type="button"
+                      onClick={() => setPrefs((p) => ({ ...p, color_theme: t.key }))}
+                      className={`card p-3 text-left transition-all ${
+                        prefs.color_theme === t.key
+                          ? "ring-2 ring-brand-green-600"
+                          : "hover:ring-1 hover:ring-[var(--border)]"
+                      }`}
+                    >
+                      <span className="flex items-center gap-1.5 mb-2">
+                        <span className="w-6 h-6 rounded-lg" style={{ backgroundColor: t.a }} />
+                        <span className="w-6 h-6 rounded-lg" style={{ backgroundColor: t.b }} />
+                      </span>
+                      <span className="text-sm font-semibold text-[var(--text-primary)]">{t.label}</span>
+                      <span className="block text-xs text-[var(--text-secondary)] mt-0.5">{t.description}</span>
+                    </button>
+                  ))}
+                </div>
+
+                {palettes.length === 0 && (
+                  <p className="text-xs text-[var(--text-secondary)] mt-2">
+                    The admin has not opened any colour theme to readers yet.
+                  </p>
+                )}
+              </div>
+
+              <div className="border-t pt-4" style={{ borderColor: "var(--border)" }}>
+                <h3 className="font-semibold text-[var(--text-primary)] flex items-center gap-2">
+                  <Monitor className="w-4 h-4" /> Light and dark
+                </h3>
+                <div className="flex gap-2 mt-3">
                   {(["light", "dark", "system"] as const).map((m) => (
-                    <button key={m} type="button" onClick={() => { setPrefs((p) => ({ ...p, theme: m })); setTheme(m); }}
-                      className={`px-4 py-2 rounded-xl text-sm font-medium capitalize transition-colors ${prefs.theme === m ? "bg-[rgb(var(--a-800))] text-white" : "bg-[var(--border)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"}`}>
+                    <button
+                      key={m}
+                      type="button"
+                      onClick={() => { setPrefs((p) => ({ ...p, theme: m })); setTheme(m); }}
+                      className={`px-4 py-2 rounded-xl text-sm font-medium capitalize transition-colors ${
+                        prefs.theme === m
+                          ? "bg-[rgb(var(--a-800))] text-white"
+                          : "bg-[var(--border)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                      }`}
+                    >
                       {m}
                     </button>
                   ))}
                 </div>
-                <p className="text-xs text-[var(--text-secondary)] mt-2">Use the sun/moon toggle in the header to switch instantly.</p>
-              </div>
-              <Button onClick={() => handleSavePrefs()} loading={savingPrefs}>Save</Button>
-            </div>
-          )}
-
-          {section === "blocked" && (
-            <div className="card p-6 space-y-4">
-              <h2 className="font-bold text-lg text-[var(--text-primary)]">Blocked Users</h2>
-              {blocked.length === 0 ? (
-                <p className="text-sm text-[var(--text-secondary)]">You haven&apos;t blocked anyone.</p>
-              ) : (
-                <div className="space-y-3">
-                  {blocked.map((b) => (
-                    <div key={b.id} className="flex items-center gap-3 p-3 bg-[var(--bg)] rounded-xl">
-                      <Avatar src={b.blocked.avatar_url} name={b.blocked.display_name} size={40} userId={b.blocked.id} />
-                      <div className="flex-1 min-w-0">
-                        <p className="font-semibold text-sm truncate">{b.blocked.display_name}</p>
-                        <p className="text-xs text-[var(--text-secondary)]">@{b.blocked.username}</p>
-                      </div>
-                      <Button size="sm" variant="ghost" onClick={() => handleUnblock(b.blocked_id)}>Unblock</Button>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
-
-          {section === "terms"          && renderContent("terms", "Terms of Service")}
-          {section === "rules"          && renderContent("rules", "Community Rules")}
-          {section === "privacy_policy" && renderContent("privacy", "Privacy Policy")}
-          {section === "about"          && renderContent("about", "About CONNEXA")}
-          {section === "credits"        && renderContent("credits", "Credits")}
-
-          {section === "danger" && (
-            <div className="card p-6 space-y-4 border border-red-200 dark:border-red-800">
-              <h2 className="font-bold text-lg text-red-600">Danger Zone</h2>
-              <p className="text-sm text-[var(--text-secondary)]">These actions are irreversible. Please proceed with caution.</p>
-              <div className="p-4 border border-red-200 dark:border-red-800 rounded-xl">
-                <h3 className="font-semibold text-red-600 mb-1">Delete Account</h3>
-                <p className="text-sm text-[var(--text-secondary)] mb-3">
-                  Request deletion of your account and all associated data. This process may take up to 30 days.
+                <p className="text-xs text-[var(--text-secondary)] mt-2">
+                  The sun and moon in the header switches this straight away.
                 </p>
-                <Button variant="danger" icon={<Trash2 className="w-4 h-4" />} onClick={() => setConfirmDelete(true)}>
-                  Request account deletion
-                </Button>
               </div>
+
+              <div className="border-t pt-4" style={{ borderColor: "var(--border)" }}>
+                <h3 className="font-semibold text-[var(--text-primary)]">Accessibility</h3>
+                <Toggle
+                  label="Reduce motion"
+                  description="Calms the sliding and fading effects across the site."
+                  on={prefs.reduce_motion}
+                  onChange={(v) => setPrefs((p) => ({ ...p, reduce_motion: v }))}
+                />
+                <Toggle
+                  label="Higher contrast"
+                  description="Stronger borders and text against the background."
+                  on={prefs.high_contrast}
+                  onChange={(v) => setPrefs((p) => ({ ...p, high_contrast: v }))}
+                />
+                <SettingSelect
+                  label="Text size"
+                  description="How much room the text takes on the page."
+                  value={prefs.density}
+                  onChange={(v) => setPrefs((p) => ({ ...p, density: v as Prefs["density"] }))}
+                  options={[
+                    { value: "comfortable", label: "Comfortable" },
+                    { value: "compact", label: "Compact" },
+                  ]}
+                />
+              </div>
+
+              <Button
+                onClick={() =>
+                  void savePrefs(
+                    ["color_theme", "theme", "reduce_motion", "high_contrast", "density"],
+                    "Appearance saved."
+                  )
+                }
+                loading={savingPrefs}
+              >
+                Save appearance
+              </Button>
             </div>
           )}
+
+          {section === "additional" && (
+            <div className="card p-6 space-y-5">
+              <h2 className="font-bold text-lg text-[var(--text-primary)]">Additional settings</h2>
+
+              <div>
+                <h3 className="font-semibold text-[var(--text-primary)] flex items-center gap-2">
+                  <Languages className="w-4 h-4" /> Language and region
+                </h3>
+                <SettingSelect
+                  label="Language"
+                  description="The language CONNEXA shows you first."
+                  value={prefs.language}
+                  onChange={(v) => setPrefs((p) => ({ ...p, language: v }))}
+                  options={[
+                    { value: "en", label: "English" },
+                    { value: "fr", label: "Français" },
+                    { value: "es", label: "Español" },
+                    { value: "pt", label: "Português" },
+                  ]}
+                />
+                <div className="py-2">
+                  <label className="label" htmlFor="set-region">Regional preferences</label>
+                  <p className="text-xs text-[var(--text-secondary)] mt-0.5 mb-2">
+                    Used for the places and times shown next to your posts.
+                  </p>
+                  <input
+                    id="set-region"
+                    className="input"
+                    placeholder="Nigeria"
+                    value={prefs.region}
+                    onChange={(e) => setPrefs((p) => ({ ...p, region: e.target.value }))}
+                  />
+                </div>
+              </div>
+
+              <div className="border-t pt-4" style={{ borderColor: "var(--border)" }}>
+                <h3 className="font-semibold text-[var(--text-primary)] flex items-center gap-2">
+                  <Globe className="w-4 h-4" /> Connected accounts
+                </h3>
+                <div className="flex items-center justify-between gap-3 py-2">
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium text-[var(--text-primary)]">Email and password</p>
+                    <p className="text-xs text-[var(--text-secondary)] mt-0.5">
+                      This is how you sign in. It is the only way to sign in to your account today.
+                    </p>
+                  </div>
+                  <span className="badge-muted flex-shrink-0">Connected</span>
+                </div>
+              </div>
+
+              <div className="border-t pt-4" style={{ borderColor: "var(--border)" }}>
+                <h3 className="font-semibold text-[var(--text-primary)] flex items-center gap-2">
+                  <Database className="w-4 h-4" /> Data and account
+                </h3>
+                <p className="text-xs text-[var(--text-secondary)] mt-0.5 mb-3">
+                  Your posts, messages and stories stay on CONNEXA until you ask for the account to
+                  be closed. Closing it removes your data after the review period.
+                </p>
+                <div className="flex flex-wrap gap-3">
+                  <Button variant="secondary" onClick={() => setConfirmDelete(true)}>
+                    Request account deletion
+                  </Button>
+                  <Button variant="ghost" icon={<LogOut className="w-4 h-4" />} onClick={() => setConfirmLogout(true)}>
+                    Log out
+                  </Button>
+                </div>
+              </div>
+
+              <Button
+                onClick={() => void savePrefs(["language", "region"], "Language and region saved.")}
+                loading={savingPrefs}
+              >
+                Save language and region
+              </Button>
+            </div>
+          )}
+
+          {section === "terms" && renderContent("terms", "Terms of Service")}
+          {section === "rules" && renderContent("rules", "Community Rules")}
+          {section === "privacy_policy" && renderContent("privacy", "Privacy Policy")}
+          {section === "about" && renderContent("about", "About CONNEXA")}
+          {section === "credits" && renderContent("credits", "Credits")}
+        </div>
       </div>
 
       <ConfirmDialog
@@ -327,92 +935,6 @@ export function SettingsClient({ profile, preferences: initPrefs, blockedUsers: 
         danger
         loading={deletingAccount}
       />
-    </div>
-  );
-}
-
-// Settings are reached through expandable groups rather than a strip of tabs:
-// three headings, each opening the categories that belong to it. The group
-// holding the current category stays open so the place you are is always shown.
-type NavItem = { key: Section; label: string; icon: React.ReactNode };
-type NavGroup = { key: string; label: string; icon: React.ReactNode; items: NavItem[] };
-
-function SettingsMenu({ groups, section, onSelect }: {
-  groups: NavGroup[];
-  section: Section;
-  onSelect: (key: Section) => void;
-}) {
-  const homeOf = (key: Section) => groups.find((g) => g.items.some((i) => i.key === key))?.key ?? null;
-  const [open, setOpen] = useState<string | null>(homeOf(section));
-  const boxRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    function onDown(event: MouseEvent) {
-      if (boxRef.current && !boxRef.current.contains(event.target as Node)) setOpen(null);
-    }
-    function onKey(event: KeyboardEvent) { if (event.key === "Escape") setOpen(null); }
-    document.addEventListener("mousedown", onDown);
-    document.addEventListener("keydown", onKey);
-    return () => { document.removeEventListener("mousedown", onDown); document.removeEventListener("keydown", onKey); };
-  }, []);
-
-  const current = groups.flatMap((g) => g.items).find((i) => i.key === section);
-
-  return (
-    <div ref={boxRef} className="card p-3 space-y-2">
-      <p className="px-1 text-xs font-semibold uppercase tracking-wide text-[var(--text-secondary)]">
-        {current ? <>Settings · <span style={{ color: "var(--text-primary)" }}>{current.label}</span></> : "Settings"}
-      </p>
-      <div className="grid gap-2 sm:grid-cols-3">
-        {groups.map((group) => {
-          const expanded = open === group.key;
-          const holds = group.items.some((i) => i.key === section);
-          return (
-            <div key={group.key} className="sm:relative">
-              <button
-                type="button"
-                aria-expanded={expanded}
-                aria-controls={`settings-group-${group.key}`}
-                onClick={() => setOpen(expanded ? null : group.key)}
-                className="w-full flex items-center gap-2 px-3.5 py-2.5 rounded-xl text-sm font-semibold border transition-colors"
-                style={holds
-                  ? { backgroundColor: "rgb(var(--a-800))", borderColor: "rgb(var(--a-800))", color: "#fff" }
-                  : { backgroundColor: "var(--bg)", borderColor: "var(--border)", color: "var(--text-primary)" }}
-              >
-                {group.icon}
-                <span className="flex-1 text-left truncate">{group.label}</span>
-                <ChevronDown className={"w-4 h-4 transition-transform " + (expanded ? "rotate-180" : "")} />
-              </button>
-              {expanded && (
-                <div
-                  id={`settings-group-${group.key}`}
-                  className="mt-1 rounded-xl border overflow-hidden sm:absolute sm:left-0 sm:right-0 sm:z-30 sm:mt-1 sm:shadow-lg"
-                  style={{ backgroundColor: "var(--bg-card)", borderColor: "var(--border)" }}
-                >
-                  {group.items.map((item) => {
-                    const active = item.key === section;
-                    return (
-                      <button
-                        key={item.key}
-                        type="button"
-                        onClick={() => { onSelect(item.key); setOpen(null); }}
-                        className="w-full flex items-center gap-2.5 px-3.5 py-2.5 text-sm text-left transition-colors hover:bg-[var(--border)]"
-                        style={active
-                          ? { backgroundColor: "var(--border)", color: "var(--text-primary)", fontWeight: 700 }
-                          : { color: "var(--text-secondary)" }}
-                      >
-                        {item.icon}
-                        <span className="flex-1 truncate">{item.label}</span>
-                        {active && <Check className="w-4 h-4" style={{ color: "rgb(var(--a-800))" }} />}
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          );
-        })}
-      </div>
     </div>
   );
 }

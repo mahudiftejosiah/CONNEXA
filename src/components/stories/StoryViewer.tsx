@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { X, Eye, Trash2, Send, Loader2, AlertTriangle } from "lucide-react";
+import { X, Eye, Trash2, Send, Loader2, AlertTriangle, User } from "lucide-react";
 import { Avatar } from "@/components/ui/Avatar";
 import { AccountBadge } from "@/components/ui/ProBadge";
 import { Modal } from "@/components/ui/Modal";
@@ -417,6 +417,16 @@ export function StoryViewer({ stories, currentUserId, startAuthorId, onClose, on
           </p>
         </div>
         <div className="ml-auto flex items-center gap-2 flex-shrink-0">
+          {/* The profile is always one click away from the story, whatever the
+              story came from. */}
+          <Link
+            href={`/profile/${story.author.username}`}
+            onClick={() => setIndex(null)}
+            className="flex items-center gap-1.5 text-xs font-semibold text-white/90 hover:text-white px-2.5 py-1.5 rounded-full transition-colors"
+            style={{ backgroundColor: "rgba(255,255,255,0.14)" }}
+          >
+            <User className="w-3.5 h-3.5" /> View Profile
+          </Link>
           {isOwnStory && (
             <>
               <button onClick={() => void openViewers()} className="flex items-center gap-1 text-xs text-white/80 hover:text-white" aria-label="See who watched">

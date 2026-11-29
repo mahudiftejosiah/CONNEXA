@@ -3,7 +3,10 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Heart, MessageCircle, Share2, Volume2, VolumeX, Play, Pause, X, Maximize2, Clapperboard } from "lucide-react";
+import {
+  Heart, MessageCircle, Share2, Volume2, VolumeX, Play, Pause, X, Maximize2, Minimize2,
+  Clapperboard, ExternalLink, Info,
+} from "lucide-react";
 import { Avatar } from "@/components/ui/Avatar";
 import { AccountBadge } from "@/components/ui/ProBadge";
 import { CommentSection } from "@/components/posts/CommentSection";
@@ -13,7 +16,14 @@ import type { Profile } from "@/lib/supabase/types";
 import toast from "react-hot-toast";
 
 type Reel =
-  | { kind: "embed"; id: string; platform: "tiktok" | "youtube"; external_id: string; caption: string | null }
+  | {
+      kind: "embed";
+      id: string;
+      platform: "tiktok" | "youtube";
+      external_id: string;
+      caption: string | null;
+      source_url?: string | null;
+    }
   | {
       kind: "post";
       id: string;
@@ -37,10 +47,38 @@ interface ReelsViewerProps {
 // respond to it — a dead control is worse than an absent one.
 const canCommand = (r: Reel) => r.kind === "post" || r.platform === "youtube";
 
+/**
+ * Where a video came from.
+ *
+ * The label never guesses: an upload is an upload, and an embedded video
+ * names the platform that published it. The link goes to the real original
+ * when the original's address can be known — YouTube builds one from the
+ * video id, TikTok needs the creator's handle, which CONNEXA does not store,
+ * so an administrator can record the true address on the embed.
+ */
+function sourceInfo(reel: Reel): { label: string; url: string | null; note: string } {
+  if (reel.kind === "post") {
+    return { label: "CONNEXA", url: null, note: "Uploaded to CONNEXA" };
+  }
+  if (reel.platform === "youtube") {
+    return {
+      label: "YouTube",
+      url: reel.source_url || `https://www.youtube.com/watch?v=${reel.external_id}`,
+      note: "Watch the original on YouTube",
+    };
+  }
+  return {
+    label: "TikTok",
+    url: reel.source_url || `https://www.tiktok.com/embed/v2/${reel.external_id}`,
+    note: "Watch the original on TikTok",
+  };
+}
+
 export function ReelsViewer({ profile, fullscreen = false, onClose }: ReelsViewerProps) {
   const [reels, setReels] = useState<Reel[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [muted, setMuted] = useState(true);
+  const [volume, setVolume] = useState(80);
   const [active, setActive] = useState(0);
   const [playing, setPlaying] = useState<Record<number, boolean>>({});
   const [expanded, setExpanded] = useState(false);
@@ -48,6 +86,8 @@ export function ReelsViewer({ profile, fullscreen = false, onClose }: ReelsViewe
   const [sharing, setSharing] = useState(false);
   const itemRefs = useRef<(HTMLDivElement | null)[]>([]);
   const scroller = useRef<HTMLDivElement | null>(null);
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const [isFullscreen, setIsFullscreen] = useState(false);
 
   const full = fullscreen || expanded;
 
@@ -72,6 +112,7 @@ export function ReelsViewer({ profile, fullscreen = false, onClose }: ReelsViewe
             setActive(idx);
             if (video) {
               video.muted = muted;
+              video.volume = volume / 100;
               video.play().catch(() => {});
             }
           } else if (video) {
@@ -83,11 +124,15 @@ export function ReelsViewer({ profile, fullscreen = false, onClose }: ReelsViewe
     );
     itemRefs.current.forEach((el) => el && observer.observe(el));
     return () => observer.disconnect();
-  }, [reels, muted]);
+  }, [reels, muted, volume]);
 
+  // The volume and the mute switch reach every upload on screen at once.
   useEffect(() => {
-    document.querySelectorAll<HTMLVideoElement>("[data-reel-video]").forEach((v) => { v.muted = muted; });
-  }, [muted]);
+    document.querySelectorAll<HTMLVideoElement>("[data-reel-video]").forEach((v) => {
+      v.muted = muted;
+      v.volume = volume / 100;
+    });
+  }, [muted, volume]);
 
   // An overlay player must not scroll the page behind it.
   useEffect(() => {
@@ -96,6 +141,35 @@ export function ReelsViewer({ profile, fullscreen = false, onClose }: ReelsViewe
     document.body.style.overflow = "hidden";
     return () => { document.body.style.overflow = prev; };
   }, [full]);
+
+  // The browser's own full screen, so the reel really does fill the screen
+  // on a phone or a television as well as inside the app.
+  useEffect(() => {
+    const onChange = () => setIsFullscreen(!!document.fullscreenElement);
+    document.addEventListener("fullscreenchange", onChange);
+    return () => document.removeEventListener("fullscreenchange", onChange);
+  }, []);
+
+  function toggleBrowserFullscreen() {
+    const el = stageRef.current;
+    if (!el) return;
+    if (document.fullscreenElement) {
+      document.exitFullscreen().catch(() => {});
+    } else {
+      const request = (el as HTMLElement & { webkitRequestFullscreen?: () => void }).requestFullscreen
+        || (el as HTMLElement & { webkitRequestFullscreen?: () => void }).webkitRequestFullscreen;
+      if (typeof request === "function") {
+        try {
+          const outcome = request.call(el) as unknown;
+          if (outcome && typeof (outcome as Promise<void>).then === "function") {
+            (outcome as Promise<void>).catch(() => {});
+          }
+        } catch {
+          // The browser said no; the reel still fills the app window.
+        }
+      }
+    }
+  }
 
   function goTo(idx: number) {
     const el = scroller.current;
@@ -124,14 +198,15 @@ export function ReelsViewer({ profile, fullscreen = false, onClose }: ReelsViewe
       else if (e.key === "ArrowUp" || e.key === "k") { e.preventDefault(); goTo(active - 1); }
       else if (e.key === " ") { e.preventDefault(); togglePlay(active); }
       else if (e.key.toLowerCase() === "m") setMuted((m) => !m);
+      else if (e.key === "f") toggleBrowserFullscreen();
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   });
 
-  function command(idx: number, func: string) {
+  function command(idx: number, func: string, args: unknown[] = []) {
     const frame = itemRefs.current[idx]?.querySelector("iframe");
-    frame?.contentWindow?.postMessage(JSON.stringify({ event: "command", func, args: [] }), "*");
+    frame?.contentWindow?.postMessage(JSON.stringify({ event: "command", func, args }), "*");
   }
 
   function togglePlay(idx: number) {
@@ -147,6 +222,27 @@ export function ReelsViewer({ profile, fullscreen = false, onClose }: ReelsViewe
       command(idx, isPlaying ? "pauseVideo" : "playVideo");
     }
     setPlaying((p) => ({ ...p, [idx]: !isPlaying }));
+  }
+
+  function changeVolume(next: number) {
+    setVolume(next);
+    if (next > 0 && muted) setMuted(false);
+    if (next === 0) setMuted(true);
+
+    const reel = reels?.[active];
+    if (reel && reel.kind === "embed" && reel.platform === "youtube") {
+      command(active, "setVolume", [next]);
+    }
+  }
+
+  function toggleMute() {
+    const next = !muted;
+    setMuted(next);
+    const reel = reels?.[active];
+    if (reel && reel.kind === "embed" && reel.platform === "youtube") {
+      command(active, next ? "mute" : "unMute");
+      if (!next) command(active, "setVolume", [volume]);
+    }
   }
 
   function toggleLike(idx: number) {
@@ -197,9 +293,10 @@ export function ReelsViewer({ profile, fullscreen = false, onClose }: ReelsViewe
 
   const reel = reels[active];
   const isPlaying = playing[active] ?? true;
+  const source = sourceInfo(reel);
 
   return (
-    <div className={cn(full ? "fixed inset-0 z-[110] bg-black" : "relative")}>
+    <div ref={stageRef} className={cn(full ? "fixed inset-0 z-[110] bg-black" : "relative")}>
       <div
         ref={scroller}
         className={cn(
@@ -207,10 +304,38 @@ export function ReelsViewer({ profile, fullscreen = false, onClose }: ReelsViewe
           full ? "h-full" : "h-[70dvh] sm:h-[75dvh] rounded-2xl"
         )}
       >
-        {reels.map((reel, idx) => (
+        {reels.map((reel, idx) => {
+          const itemSource = sourceInfo(reel);
+          return (
           <div key={reel.id} data-idx={idx}
             ref={(el) => { itemRefs.current[idx] = el; }}
             className="relative h-full snap-start snap-always overflow-hidden">
+
+            {/* Where this video came from. It sits above the video and names
+                the platform honestly; the link leaves CONNEXA for the real
+                original only when the real original is known. */}
+            <div className="absolute top-3 left-3 z-10">
+              {itemSource.url ? (
+                <a
+                  href={itemSource.url}
+                  target="_blank"
+                  rel="noopener noreferrer nofollow"
+                  title={itemSource.note}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-black/55 backdrop-blur px-2.5 py-1.5 text-[11px] font-bold uppercase tracking-wide text-white hover:bg-black/75 transition-colors"
+                >
+                  <ExternalLink className="w-3 h-3" />
+                  {itemSource.label}
+                </a>
+              ) : (
+                <span
+                  title={itemSource.note}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-black/55 backdrop-blur px-2.5 py-1.5 text-[11px] font-bold uppercase tracking-wide text-white"
+                >
+                  <Info className="w-3 h-3" />
+                  {itemSource.label}
+                </span>
+              )}
+            </div>
 
             {reel.kind === "post" ? (
               <>
@@ -302,7 +427,7 @@ export function ReelsViewer({ profile, fullscreen = false, onClose }: ReelsViewe
               {reel.kind === "post" ? (
                 <>
                   <div className="flex items-center gap-2 mb-2">
-                    <Avatar src={reel.author.avatar_url} name={reel.author.display_name} size={36} userId={reel.author.id} />
+                    <Avatar src={reel.author.avatar_url} name={reel.author.display_name} size={36} userId={reel.author.id} username={reel.author.username} />
                     <div>
                       <Link href={`/profile/${reel.author.username}`} className="font-semibold text-sm text-white hover:underline block leading-tight pointer-events-auto">
                         {reel.author.display_name}
@@ -323,7 +448,8 @@ export function ReelsViewer({ profile, fullscreen = false, onClose }: ReelsViewe
               )}
             </div>
           </div>
-        ))}
+          );
+        })}
       </div>
 
       {/* Player controls. Everything here stays inside CONNEXA: the sources are
@@ -345,12 +471,40 @@ export function ReelsViewer({ profile, fullscreen = false, onClose }: ReelsViewe
             </button>
           )}
           <button
-            onClick={() => setMuted((m) => !m)}
+            onClick={toggleMute}
             className="w-10 h-10 rounded-full bg-black/50 backdrop-blur text-white flex items-center justify-center"
             aria-label={muted ? "Unmute" : "Mute"}
           >
-            {muted ? <VolumeX className="w-5 h-5" /> : <Volume2 className="w-5 h-5" />}
+            {muted || volume === 0 ? <VolumeX className="w-5 h-5" /> : <Volume2 className="w-5 h-5" />}
           </button>
+
+          {/* The volume slider is a real slider on a mouse and a tap target
+              on a finger. */}
+          <div className="hidden sm:flex items-center gap-2 rounded-full bg-black/50 backdrop-blur px-3 h-10">
+            <input
+              type="range"
+              min={0}
+              max={100}
+              step={5}
+              value={muted ? 0 : volume}
+              onChange={(e) => changeVolume(Number(e.target.value))}
+              aria-label="Volume"
+              className="w-20 accent-white cursor-pointer"
+            />
+            <span className="text-[11px] font-semibold text-white tabular-nums w-8">
+              {muted ? 0 : volume}%
+            </span>
+          </div>
+
+          <button
+            onClick={toggleBrowserFullscreen}
+            className="w-10 h-10 rounded-full bg-black/50 backdrop-blur text-white flex items-center justify-center"
+            aria-label={isFullscreen ? "Leave full screen" : "Full screen"}
+            title="Full screen (F)"
+          >
+            {isFullscreen ? <Minimize2 className="w-5 h-5" /> : <Maximize2 className="w-5 h-5" />}
+          </button>
+
           {!full && (
             <button
               onClick={() => setExpanded(true)}
@@ -361,6 +515,17 @@ export function ReelsViewer({ profile, fullscreen = false, onClose }: ReelsViewe
             </button>
           )}
         </div>
+      </div>
+
+      {/* The source of the video on screen, named plainly. */}
+      <div className={cn("absolute bottom-3 left-3 z-10", full && "bottom-3")}>
+        <span
+          className="inline-flex items-center gap-1.5 rounded-full bg-black/45 backdrop-blur px-2.5 py-1 text-[11px] font-semibold text-white/90"
+          title={source.note}
+        >
+          {source.label === "CONNEXA" ? <Clapperboard className="w-3 h-3" /> : <ExternalLink className="w-3 h-3" />}
+          {source.label === "CONNEXA" ? "Uploaded on CONNEXA" : `From ${source.label}`}
+        </span>
       </div>
 
       {full && reels.length > 1 && (

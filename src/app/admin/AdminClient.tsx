@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { Shield, Users, FileText, AlertTriangle, CheckCircle, XCircle, Ban, UserCog, Palette, Gamepad2, Plus, Trash2, ExternalLink, Clapperboard, BadgeCheck, Globe, Bot, BookOpen, Library, Eye, EyeOff, Pencil, Star, Crown, Search, Images } from "lucide-react";
+import { Shield, Users, FileText, AlertTriangle, CheckCircle, XCircle, Ban, UserCog, Palette, Gamepad2, Plus, Trash2, ExternalLink, Clapperboard, BadgeCheck, Globe, Bot, BookOpen, Library, Eye, EyeOff, Pencil, Star, Crown, Search, Images, Newspaper } from "lucide-react";
 import { Avatar } from "@/components/ui/Avatar";
 import { Button } from "@/components/ui/Button";
 import { SiteIconGrid } from "@/components/ui/SiteIconGrid";
@@ -12,6 +12,7 @@ import { AssistantBot } from "./AssistantBot";
 import { HashingBot } from "./HashingBot";
 import { ProHub } from "./pro/ProHub";
 import { SlidesPanel } from "./SlidesPanel";
+import { PagesPanel } from "./PagesPanel";
 import type { HealthCheck } from "@/lib/botHealth";
 import { createClient } from "@/lib/supabase/client";
 import type { Profile, ContentReport, ModerationAction, SiteContent, ExternalGame, ReelEmbed, SiteShortcut, StudyBook, BotFlagWithAuthor, BotSettings } from "@/lib/supabase/types";
@@ -19,6 +20,7 @@ import type { HashingSettings, HashingUsage } from "@/lib/hashing-settings";
 import type { HashAlgorithm } from "@/lib/hashing";
 import toast from "react-hot-toast";
 import { formatRelativeTime } from "@/lib/utils";
+import { THEME_CHOICES } from "@/lib/themes";
 import { adminFindUsers, type UserSearchPage } from "@/lib/actions/admin-users";
 
 export type UpgradeRow = {
@@ -42,6 +44,7 @@ interface AdminClientProps {
   externalGames: ExternalGame[];
   reelEmbeds: ReelEmbed[];
   globalTheme: string;
+  availableThemes: string[];
   upgrades: UpgradeRow[];
   siteShortcuts: SiteShortcut[];
   studyBooks: StudyBook[];
@@ -53,7 +56,7 @@ interface AdminClientProps {
   };
 }
 
-type Tab = "overview" | "users" | "reports" | "actions" | "content" | "appearance" | "games" | "library" | "sites" | "slides" | "verification" | "pro" | "assistant";
+type Tab = "overview" | "users" | "reports" | "actions" | "content" | "appearance" | "games" | "library" | "sites" | "slides" | "pages" | "verification" | "pro" | "assistant";
 
 // These four shelves are the whole of study_books.category — the enum the
 // database enforces, spelled out here so a new book can only land on a shelf
@@ -65,14 +68,6 @@ const BOOK_SHELVES: { key: StudyBook["category"]; label: string }[] = [
   { key: "holy", label: "Holy books" },
 ];
 
-const THEME_CHOICES = [
-  { key: "connexa", label: "Connexa (green/gold)", a: "#12372A", b: "#D6B875" },
-  { key: "crimson", label: "Crimson (red)", a: "#B1161C", b: "#F97066" },
-  { key: "ocean", label: "Ocean (blue)", a: "#03557A", b: "#67C3EC" },
-  { key: "violet", label: "Violet (purple)", a: "#290776", b: "#B7A5F7" },
-  { key: "amber", label: "Amber (orange)", a: "#7A4103", b: "#F5C242" },
-];
-
 const CONTENT_KEYS: { key: string; label: string }[] = [
   { key: "terms",   label: "Terms of Service" },
   { key: "rules",   label: "Community Rules" },
@@ -82,7 +77,7 @@ const CONTENT_KEYS: { key: string; label: string }[] = [
   { key: "upgrade", label: "Upgrade / Pricing" },
 ];
 
-export function AdminClient({ users, pendingReports: initReports, recentActions, stats, currentAdminId, siteContent: initContent, externalGames: initGames, reelEmbeds: initReelEmbeds, globalTheme: initTheme, upgrades: initUpgrades, siteShortcuts: initSites, studyBooks: initBooks, bot, hashing }: AdminClientProps) {
+export function AdminClient({ users, pendingReports: initReports, recentActions, stats, currentAdminId, siteContent: initContent, externalGames: initGames, reelEmbeds: initReelEmbeds, globalTheme: initTheme, availableThemes: initAvailableThemes, upgrades: initUpgrades, siteShortcuts: initSites, studyBooks: initBooks, bot, hashing }: AdminClientProps) {
   const [tab, setTab] = useState<Tab>("overview");
   const [userRows, setUserRows] = useState(users);
   const [displayUser, setDisplayUser] = useState<Profile | null>(null);
@@ -102,6 +97,7 @@ export function AdminClient({ users, pendingReports: initReports, recentActions,
   const [games, setGames] = useState(initGames);
   const [reelEmbeds, setReelEmbeds] = useState(initReelEmbeds);
   const [globalTheme, setGlobalTheme] = useState(initTheme);
+  const [availableThemes, setAvailableThemes] = useState<string[]>(initAvailableThemes);
   const [savingContent, setSavingContent] = useState(false);
   const [savingGame, setSavingGame] = useState(false);
   const [newGame, setNewGame] = useState({ title: "", description: "", play_url: "", cover_url: "" });
@@ -220,6 +216,21 @@ export function AdminClient({ users, pendingReports: initReports, recentActions,
     const { error } = await supabase.from("site_settings").upsert({ key: "global_theme", value: theme }, { onConflict: "key" });
     if (error) toast.error("Could not save theme.");
     else toast.success("Site theme updated — live for visitors using site default.");
+  }
+
+  async function saveAvailableThemes(next: string[]) {
+    const previous = availableThemes;
+    setAvailableThemes(next);
+    const supabase = createClient();
+    const { error } = await supabase
+      .from("site_settings")
+      .upsert({ key: "available_themes", value: next.join(",") }, { onConflict: "key" });
+    if (error) {
+      setAvailableThemes(previous);
+      toast.error("Could not save the theme list.");
+      return;
+    }
+    toast.success("Readers can now pick these themes.");
   }
 
   async function addExternalGame() {
@@ -453,6 +464,7 @@ export function AdminClient({ users, pendingReports: initReports, recentActions,
     { key: "library",    label: "Library",   icon: <BookOpen className="w-4 h-4" /> },
     { key: "sites",      label: "Sites",     icon: <Globe className="w-4 h-4" /> },
     { key: "slides",     label: "Slideshow", icon: <Images className="w-4 h-4" /> },
+    { key: "pages",      label: "Pages",    icon: <Newspaper className="w-4 h-4" /> },
     { key: "verification", label: "Verified", icon: <BadgeCheck className="w-4 h-4" />, badge: upgradeRows.filter((u) => u.status === "pending").length },
     { key: "pro", label: "PRO", icon: <Crown className="w-4 h-4" /> },
     { key: "assistant", label: "Assistant", icon: <Bot className="w-4 h-4" />, badge: bot.openFlags.length },
@@ -701,21 +713,63 @@ export function AdminClient({ users, pendingReports: initReports, recentActions,
       )}
 
       {tab === "appearance" && (
-        <div className="card p-5 space-y-4">
-          <h3 className="font-semibold">Site theme</h3>
-          <p className="text-sm text-[var(--text-secondary)]">The default theme every visitor sees. Users who pick their own theme in Settings → Appearance keep theirs.</p>
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-            {THEME_CHOICES.map((t) => (
-              <button key={t.key} onClick={() => saveGlobalTheme(t.key)}
-                className={`card p-3 text-left transition-all ${globalTheme === t.key ? "ring-2 ring-brand-green-600" : "hover:ring-1 hover:ring-[var(--border)]"}`}>
-                <span className="flex items-center gap-1.5 mb-2">
-                  <span className="w-6 h-6 rounded-lg" style={{ backgroundColor: t.a }} />
-                  <span className="w-6 h-6 rounded-lg" style={{ backgroundColor: t.b }} />
-                </span>
-                <span className="text-sm font-semibold text-[var(--text-primary)]">{t.label}</span>
-                {globalTheme === t.key && <span className="block text-xs text-green-600 mt-1">Active</span>}
-              </button>
-            ))}
+        <div className="card p-5 space-y-6">
+          <div className="space-y-4">
+            <h3 className="font-semibold">Site theme</h3>
+            <p className="text-sm text-[var(--text-secondary)]">The default theme every visitor sees. Users who pick their own theme in Settings → Appearance keep theirs.</p>
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+              {THEME_CHOICES.map((t) => (
+                <button key={t.key} onClick={() => saveGlobalTheme(t.key)}
+                  className={`card p-3 text-left transition-all ${globalTheme === t.key ? "ring-2 ring-brand-green-600" : "hover:ring-1 hover:ring-[var(--border)]"}`}>
+                  <span className="flex items-center gap-1.5 mb-2">
+                    <span className="w-6 h-6 rounded-lg" style={{ backgroundColor: t.a }} />
+                    <span className="w-6 h-6 rounded-lg" style={{ backgroundColor: t.b }} />
+                  </span>
+                  <span className="text-sm font-semibold text-[var(--text-primary)]">{t.label}</span>
+                  {globalTheme === t.key && <span className="block text-xs text-green-600 mt-1">Active</span>}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="space-y-3 border-t pt-5" style={{ borderColor: "var(--border)" }}>
+            <h3 className="font-semibold">Themes readers may pick</h3>
+            <p className="text-sm text-[var(--text-secondary)]">
+              These are the colour themes offered in Settings → Appearance. A reader&apos;s choice is their
+              own and never changes what anybody else sees. At least one must stay open.
+            </p>
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+              {THEME_CHOICES.map((t) => {
+                const on = availableThemes.includes(t.key);
+                return (
+                  <button
+                    key={t.key}
+                    type="button"
+                    aria-pressed={on}
+                    onClick={() => {
+                      const next = on
+                        ? availableThemes.filter((k) => k !== t.key)
+                        : [...availableThemes, t.key];
+                      if (next.length === 0) {
+                        toast.error("At least one theme has to stay open for readers.");
+                        return;
+                      }
+                      void saveAvailableThemes(next);
+                    }}
+                    className={`card p-3 text-left transition-all ${on ? "ring-2 ring-brand-green-600" : "opacity-60 hover:opacity-100 hover:ring-1 hover:ring-[var(--border)]"}`}
+                  >
+                    <span className="flex items-center gap-1.5 mb-2">
+                      <span className="w-6 h-6 rounded-lg" style={{ backgroundColor: t.a }} />
+                      <span className="w-6 h-6 rounded-lg" style={{ backgroundColor: t.b }} />
+                      <span className="ml-auto text-xs font-semibold" style={{ color: on ? "rgb(var(--a-800))" : "var(--text-secondary)" }}>
+                        {on ? "Open" : "Closed"}
+                      </span>
+                    </span>
+                    <span className="text-sm font-semibold text-[var(--text-primary)]">{t.label}</span>
+                  </button>
+                );
+              })}
+            </div>
           </div>
         </div>
       )}
@@ -1114,6 +1168,8 @@ export function AdminClient({ users, pendingReports: initReports, recentActions,
       {tab === "pro" && <ProHub adminId={currentAdminId} />}
 
       {tab === "slides" && <SlidesPanel adminId={currentAdminId} />}
+
+      {tab === "pages" && <PagesPanel />}
 
       {tab === "assistant" && (
         <div className="space-y-4">

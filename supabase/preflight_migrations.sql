@@ -217,6 +217,33 @@ from (
   ('042 inbox preview function',
     case when to_regprocedure('public.conversation_last_messages(uuid[])') is not null
          then 'yes' else 'no' end),
+  ('043 settings columns',
+    case when exists (select 1 from pg_attribute
+                      where attrelid = to_regclass('public.profiles')
+                        and attname = 'who_can_message')
+          and exists (select 1 from pg_attribute
+                      where attrelid = to_regclass('public.user_preferences')
+                        and attname = 'notify_pages') then 'yes' else 'no' end),
+  ('043 pages table',
+    case when to_regclass('public.pages') is not null then 'yes' else 'no' end),
+  ('043 page followers table',
+    case when to_regclass('public.page_followers') is not null then 'yes' else 'no' end),
+  ('043 posts page_id column',
+    case when exists (select 1 from pg_attribute
+                      where attrelid = to_regclass('public.posts')
+                        and attname = 'page_id') then 'yes' else 'no' end),
+  ('043 ranked feed function',
+    case when to_regprocedure(
+            'public.feed_posts(uuid,integer,double precision,timestamptz,uuid,timestamptz)') is not null
+         then 'yes' else 'no' end),
+  ('043 posts in realtime publication',
+    case when exists (select 1 from pg_publication_tables
+                      where pubname = 'supabase_realtime' and schemaname = 'public'
+                        and tablename = 'posts') then 'yes' else 'NO - new posts need a refresh' end),
+  ('043 video source link column',
+    case when exists (select 1 from pg_attribute
+                      where attrelid = to_regclass('public.reel_embeds')
+                        and attname = 'source_url') then 'yes' else 'no' end),
   ('seed: book covers filled in',
     connexa_probe_count('public.study_books', 'cover_url is not null')),
   ('seed: book descriptions filled in',

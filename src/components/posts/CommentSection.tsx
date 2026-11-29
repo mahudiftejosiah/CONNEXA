@@ -107,9 +107,7 @@ export function CommentSection({ postId, currentProfile }: CommentSectionProps) 
         <div className="space-y-3">
           {comments.map((c) => (
             <div key={c.id} className="flex gap-2">
-              <Link href={`/profile/${c.author.username}`}>
-                <Avatar src={c.author.avatar_url} name={c.author.display_name} size={32} userId={c.author.id} />
-              </Link>
+              <Avatar src={c.author.avatar_url} name={c.author.display_name} size={32} userId={c.author.id} username={c.author.username} />
               <div className="flex-1">
                 <div className="rounded-xl px-3 py-2" style={{ backgroundColor: "var(--bg)" }}>
                   <Link

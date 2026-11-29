@@ -2,7 +2,7 @@ import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { AdminShell } from "@/components/layout/AdminShell";
 import { AdminClient } from "./AdminClient";
-import { getGlobalTheme } from "@/lib/site";
+import { getThemeSettings } from "@/lib/site";
 import { getBotPanel } from "@/lib/bot";
 import { getHashingSettings, readUsage } from "@/lib/hashing-settings";
 import { supportedAlgorithms } from "@/lib/hashing";
@@ -41,7 +41,7 @@ export default async function AdminPage() {
     supabase.from("content_reports").select("id", { count: "exact", head: true }).eq("status", "pending"),
   ]);
 
-  const globalTheme = await getGlobalTheme();
+  const { global: globalTheme, available: availableThemes } = await getThemeSettings();
   const bot = await getBotPanel();
   const [hashingSettings, hashingUsage] = await Promise.all([
     getHashingSettings(supabase),
@@ -64,6 +64,7 @@ export default async function AdminPage() {
         externalGames={(gamesRes.data || []) as any}
         reelEmbeds={(reelsRes.data || []) as any}
         globalTheme={globalTheme}
+        availableThemes={availableThemes}
         upgrades={(upgradesRes.data || []) as any}
         siteShortcuts={(shortcutsRes.data || []) as any}
         studyBooks={(booksRes.data || []) as any}

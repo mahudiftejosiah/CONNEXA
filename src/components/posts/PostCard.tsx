@@ -5,9 +5,10 @@ import Link from "next/link";
 import {
   MessageCircle, Share2, Bookmark, BookmarkCheck,
   MoreHorizontal, Trash2, Edit2, Flag, Globe, Users, Lock,
-  ThumbsUp, Mic,
+  ThumbsUp, Mic, BadgeCheck,
 } from "lucide-react";
 import { Avatar } from "@/components/ui/Avatar";
+import { PageLogo } from "@/components/pages/PageLogo";
 import { AccountBadge } from "@/components/ui/ProBadge";
 import { Modal, ConfirmDialog } from "@/components/ui/Modal";
 import { Button } from "@/components/ui/Button";
@@ -216,15 +217,43 @@ export function PostCard({ post, currentUserId, commentsExpanded = false, onEdit
       {/* Header */}
       <div className="p-4 flex items-start justify-between gap-3">
         <div className="flex items-center gap-3 min-w-0">
-          <Link href={`/profile/${post.author.username}`}>
-            <Avatar src={post.author.avatar_url} name={post.author.display_name} size={44} userId={post.author.id} />
-          </Link>
-          <div className="min-w-0">
-            <Link href={`/profile/${post.author.username}`} className="font-semibold text-[var(--text-primary)] hover:underline flex items-center gap-1.5 min-w-0">
-              <span className="truncate">{post.author.display_name}</span>
-              <AccountBadge account={post.author} />
+          {post.page ? (
+            // A page post wears the page's own logo and name: the page is the
+            // voice, the account behind it is only the publisher.
+            <Link href={`/pages/${post.page.username}`} className="flex-shrink-0" aria-label={`Open ${post.page.name}`}>
+              <PageLogo src={post.page.avatar_url} name={post.page.name} size={44} />
             </Link>
+          ) : (
+            <Avatar src={post.author.avatar_url} name={post.author.display_name} size={44} userId={post.author.id} username={post.author.username} />
+          )}
+          <div className="min-w-0">
+            {post.page ? (
+              <Link href={`/pages/${post.page.username}`} className="font-semibold text-[var(--text-primary)] hover:underline flex items-center gap-1.5 min-w-0">
+                <span className="truncate">{post.page.name}</span>
+                {post.page.is_verified && (
+                  <BadgeCheck
+                    width={15}
+                    height={15}
+                    fill={post.page.is_official ? "#D6B875" : "#16a34a"}
+                    stroke="#fff"
+                    strokeWidth={1.4}
+                    className="flex-shrink-0"
+                  />
+                )}
+              </Link>
+            ) : (
+              <Link href={`/profile/${post.author.username}`} className="font-semibold text-[var(--text-primary)] hover:underline flex items-center gap-1.5 min-w-0">
+                <span className="truncate">{post.author.display_name}</span>
+                <AccountBadge account={post.author} />
+              </Link>
+            )}
             <div className="flex items-center gap-1.5 text-xs text-[var(--text-secondary)]">
+              {post.page && (
+                <>
+                  <span className="truncate max-w-[9rem]">@{post.page.username}</span>
+                  <span>·</span>
+                </>
+              )}
               <span>{formatRelativeTime(post.created_at)}</span>
               <span>·</span>
               <span className="flex items-center gap-0.5">{visibilityIcon[post.visibility]}</span>
@@ -299,7 +328,7 @@ export function PostCard({ post, currentUserId, commentsExpanded = false, onEdit
       {post.is_shared && post.shared_post?.author && (
         <div className="mx-4 mb-3 border border-[var(--border)] rounded-xl p-3 bg-[var(--bg)]">
           <div className="flex items-center gap-2 mb-2">
-            <Avatar src={post.shared_post.author.avatar_url} name={post.shared_post.author.display_name} size={28} userId={post.shared_post.author.id} />
+            <Avatar src={post.shared_post.author.avatar_url} name={post.shared_post.author.display_name} size={28} userId={post.shared_post.author.id} username={post.shared_post.author.username} />
             <Link href={`/profile/${post.shared_post.author.username}`} className="text-sm font-semibold hover:underline flex items-center gap-1.5 min-w-0">
               <span className="truncate">{post.shared_post.author.display_name}</span>
               <AccountBadge account={post.shared_post.author} />
@@ -444,9 +473,7 @@ export function PostCard({ post, currentUserId, commentsExpanded = false, onEdit
         <div className="px-4 pb-3 space-y-2">
           {previewComments.map((c) => (
             <div key={c.id} className="flex gap-2 items-start">
-              <Link href={`/profile/${c.author.username}`} className="flex-shrink-0">
-                <Avatar src={c.author.avatar_url} name={c.author.display_name} size={32} userId={c.author.id} />
-              </Link>
+              <Avatar src={c.author.avatar_url} name={c.author.display_name} size={32} userId={c.author.id} username={c.author.username} />
               <div className="min-w-0">
                 <div className="bg-[var(--border)] rounded-2xl px-3 py-2 inline-block max-w-full">
                   <Link href={`/profile/${c.author.username}`} className="text-xs font-semibold text-[var(--text-primary)] hover:underline flex items-center gap-1.5">

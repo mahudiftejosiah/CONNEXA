@@ -3,6 +3,7 @@ import { Sidebar } from "./Sidebar";
 import { MobileNav } from "./MobileNav";
 import { UnreadProvider } from "./UnreadProvider";
 import { StoryRingProvider } from "./StoryRingProvider";
+import { StoryViewerProvider } from "@/components/stories/StoryViewerProvider";
 import { PresenceHeartbeat } from "./PresenceHeartbeat";
 import { getUnreadCounts } from "@/lib/unread-counts";
 import { createClient } from "@/lib/supabase/server";
@@ -31,10 +32,12 @@ export async function AppLayout({ children, rightSidebar }: AppLayoutProps) {
     return (
       <UnreadProvider userId={user.id} initial={counts}>
         <StoryRingProvider userId={user.id}>
-          <PresenceHeartbeat userId={user.id} />
-          <Shell signedIn profile={profile} isAdmin={isAdmin} rightSidebar={rightSidebar}>
-            {children}
-          </Shell>
+          <StoryViewerProvider userId={user.id}>
+            <PresenceHeartbeat userId={user.id} />
+            <Shell signedIn profile={profile} isAdmin={isAdmin} rightSidebar={rightSidebar}>
+              {children}
+            </Shell>
+          </StoryViewerProvider>
         </StoryRingProvider>
       </UnreadProvider>
     );
@@ -43,9 +46,11 @@ export async function AppLayout({ children, rightSidebar }: AppLayoutProps) {
   return (
     <UnreadProvider userId={null} initial={{ notifications: 0, messages: 0 }}>
       <StoryRingProvider userId={null}>
-        <Shell signedIn={false} profile={null} isAdmin={false} rightSidebar={rightSidebar}>
-          {children}
-        </Shell>
+        <StoryViewerProvider userId={null}>
+          <Shell signedIn={false} profile={null} isAdmin={false} rightSidebar={rightSidebar}>
+            {children}
+          </Shell>
+        </StoryViewerProvider>
       </StoryRingProvider>
     </UnreadProvider>
   );

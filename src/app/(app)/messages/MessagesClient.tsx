@@ -1751,10 +1751,9 @@ export function MessagesClient({
                 const online = isOnline(f.last_seen);
 
                 return (
-                  <button
+                  <div
                     key={row.key}
-                    onClick={() => void startChatWith(f)}
-                    className="w-full flex items-center gap-3 px-4 py-3 hover:bg-[var(--border)] transition-colors text-left"
+                    className="w-full flex items-center gap-3 px-4 py-3 hover:bg-[var(--border)] transition-colors"
                   >
                     <Avatar
                       src={f.avatar_url}
@@ -1762,7 +1761,13 @@ export function MessagesClient({
                       size={48}
                       online={online}
                       userId={f.id}
+                      username={f.username}
                     />
+
+                    <button
+                      onClick={() => void startChatWith(f)}
+                      className="flex-1 min-w-0 flex items-center gap-3 text-left"
+                    >
 
                     <div className="flex-1 min-w-0">
                       <p className="font-semibold text-sm truncate text-[var(--text-primary)] flex items-center gap-1.5">
@@ -1787,7 +1792,8 @@ export function MessagesClient({
                     </div>
 
                     <MessageCircle className="w-4 h-4 text-[var(--text-secondary)] flex-shrink-0" />
-                  </button>
+                    </button>
+                  </div>
                 );
               }
 
@@ -1797,9 +1803,8 @@ export function MessagesClient({
 
               return (
                 <div key={row.key} className="flex items-stretch">
-                  <button
-                    onClick={() => void openConversation(conv)}
-                    className={`flex-1 min-w-0 flex items-center gap-3 px-4 py-3 hover:bg-[var(--border)] transition-colors text-left ${
+                  <div
+                    className={`flex-1 min-w-0 flex items-center gap-3 px-4 py-3 hover:bg-[var(--border)] transition-colors ${
                       active?.id === conv.id
                         ? "bg-brand-green-800/5 dark:bg-brand-gold-400/5"
                         : ""
@@ -1811,36 +1816,43 @@ export function MessagesClient({
                       size={48}
                       online={online}
                       userId={other.id}
+                      username={other.username}
                     />
 
-                    <div className="flex-1 min-w-0">
-                      <div className="flex justify-between items-baseline">
-                        <p className="font-semibold text-sm truncate text-[var(--text-primary)] flex items-center gap-1.5">
-                          {other.display_name}
-                          <AccountBadge account={other as Profile} />
-                        </p>
+                    <button
+                      onClick={() => void openConversation(conv)}
+                      className="flex-1 min-w-0 text-left"
+                    >
 
-                        {conv.last_message && (
-                          <span className="text-xs text-[var(--text-secondary)] flex-shrink-0 ml-2">
-                            {formatRelativeTime(conv.last_message.created_at)}
-                          </span>
-                        )}
+                      <div className="flex-1 min-w-0">
+                        <div className="flex justify-between items-baseline">
+                          <p className="font-semibold text-sm truncate text-[var(--text-primary)] flex items-center gap-1.5">
+                            {other.display_name}
+                            <AccountBadge account={other as Profile} />
+                          </p>
+
+                          {conv.last_message && (
+                            <span className="text-xs text-[var(--text-secondary)] flex-shrink-0 ml-2">
+                              {formatRelativeTime(conv.last_message.created_at)}
+                            </span>
+                          )}
+                        </div>
+
+                        <p className="text-xs text-[var(--text-secondary)] truncate">
+                          {conv.last_message
+                            ? conv.last_message.content ||
+                              attachmentPreview(conv.last_message)
+                            : "No messages yet"}
+                        </p>
                       </div>
 
-                      <p className="text-xs text-[var(--text-secondary)] truncate">
-                        {conv.last_message
-                          ? conv.last_message.content ||
-                            attachmentPreview(conv.last_message)
-                          : "No messages yet"}
-                      </p>
-                    </div>
-
-                    {conv.unread_count > 0 && (
-                      <span className="badge flex-shrink-0">
-                        {conv.unread_count}
-                      </span>
-                    )}
-                  </button>
+                      {conv.unread_count > 0 && (
+                        <span className="badge flex-shrink-0">
+                          {conv.unread_count}
+                        </span>
+                      )}
+                    </button>
+                  </div>
 
                   <button
                     type="button"
@@ -1906,6 +1918,7 @@ export function MessagesClient({
                       size={40}
                       online={isOnline(other.last_seen)}
                       userId={other.id}
+                      username={other.username}
                     />
 
                     <div className="min-w-0">
@@ -2275,6 +2288,7 @@ export function MessagesClient({
                             name={senderProfile?.display_name || "Member"}
                             size={28}
                             userId={msg.sender_id}
+                            username={senderProfile?.username ?? null}
                             className="flex-shrink-0 mt-1"
                           />
                         ) : (

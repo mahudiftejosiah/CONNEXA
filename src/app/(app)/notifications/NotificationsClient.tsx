@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { Bell, Heart, UserPlus, MessageCircle, Users, UserCheck, Swords, Trash2, X } from "lucide-react";
+import { Bell, Heart, UserPlus, MessageCircle, Users, UserCheck, Swords, Trash2, X, Newspaper } from "lucide-react";
 import { Avatar } from "@/components/ui/Avatar";
 import { AccountBadge } from "@/components/ui/ProBadge";
 import { EmptyState } from "@/components/ui/EmptyState";
@@ -39,6 +39,8 @@ function getNotificationLink(n: NotificationWithActor): string {
     case "new_message":     return "/messages";
     case "group_invite":    return n.entity_id ? `/groups/${n.entity_id}` : "/groups";
     case "game_request":    return n.entity_id ? `/games/live/${n.entity_id}` : "/games";
+    // A page notice takes the reader to the page that published.
+    case "page_post":       return n.page_username ? `/pages/${n.page_username}` : "/pages";
     default:                return "/feed";
   }
 }
@@ -119,8 +121,7 @@ export function NotificationsClient({ notifications, currentUserId }: Notificati
           <div className="card overflow-hidden divide-y divide-[var(--border)]">
             {group.items.map((n) => (
               <div key={n.id} className="flex items-start">
-                <Link
-                  href={getNotificationLink(n)}
+                <div
                   className={cn(
                     "flex-1 min-w-0 flex items-start gap-3 px-4 py-3 hover:bg-[var(--border)] transition-colors",
                     !n.is_read && "bg-brand-green-800/5 dark:bg-brand-gold-400/5"
@@ -128,7 +129,7 @@ export function NotificationsClient({ notifications, currentUserId }: Notificati
                 >
                   <div className="relative flex-shrink-0">
                     {n.actor ? (
-                      <Avatar src={n.actor.avatar_url} name={n.actor.display_name} size={40} userId={n.actor.id} />
+                      <Avatar src={n.actor.avatar_url} name={n.actor.display_name} size={40} userId={n.actor.id} username={n.actor.username} />
                     ) : (
                       <div className="w-10 h-10 rounded-full bg-brand-green-800/10 flex items-center justify-center">
                         <Bell className="w-5 h-5 text-brand-green-800 dark:text-brand-gold-400" />
@@ -140,18 +141,18 @@ export function NotificationsClient({ notifications, currentUserId }: Notificati
                       </span>
                     )}
                   </div>
-                  <div className="flex-1 min-w-0">
+                  <Link href={getNotificationLink(n)} className="flex-1 min-w-0">
                     <p className="text-sm text-[var(--text-primary)] leading-snug">
                       {n.message}
                       {/* The row has no name element, so the actor's mark rides on the sentence. */}
                       <AccountBadge account={n.actor} />
                     </p>
                     <p className="text-xs text-[var(--text-secondary)] mt-0.5">{formatRelativeTime(n.created_at)}</p>
-                  </div>
+                  </Link>
                   {!n.is_read && (
                     <span className="w-2 h-2 rounded-full bg-brand-green-800 dark:bg-brand-gold-400 flex-shrink-0 mt-2" />
                   )}
-                </Link>
+                </div>
                 <button
                   type="button"
                   onClick={() => void removeOne(n.id)}

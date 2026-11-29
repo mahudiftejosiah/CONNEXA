@@ -4,17 +4,15 @@ import { useState, useEffect, useCallback, useRef } from "react";
 import { CreatePost } from "@/components/posts/CreatePost";
 import { StoriesTray } from "@/components/stories/StoriesTray";
 import { CreateStory } from "@/components/stories/CreateStory";
-import { StoryViewer } from "@/components/stories/StoryViewer";
+import { useStoryViewer } from "@/components/stories/StoryViewerContext";
 import { FeaturedSlideshow } from "@/components/feed/FeaturedSlideshow";
 import { PostCard } from "@/components/posts/PostCard";
 import { CommentSection } from "@/components/posts/CommentSection";
 import { PostSkeleton } from "@/components/ui/Skeleton";
+import { Button } from "@/components/ui/Button";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { OnboardingModal } from "@/components/onboarding/OnboardingModal";
 import { createClient } from "@/lib/supabase/client";
-import { signPostMedia } from "@/lib/media";
-import { attachSharedPosts } from "@/lib/shared-posts";
-import { attachFeedActivity } from "@/lib/feed-activity";
 import { useActiveStories } from "@/lib/useActiveStories";
 import { refreshStoryRings } from "@/components/layout/StoryRingProvider";
 import type { PostWithAuthor, Profile, StoryWithAuthor } from "@/lib/supabase/types";
@@ -28,20 +26,35 @@ interface FeedClientProps {
   stories: StoryWithAuthor[];
   profile: Profile;
   currentUserId: string;
-  friendIds: string[];
-  manyFriends: boolean;
   reelSpotlights: PoolReel[];
   slides: FeaturedSlide[];
+  /** Where the next page starts, and how the feed is being paged. */
+  initialCursor?: { at: string; id: string; score: number | null } | null;
+  initialMode?: "cursor" | "offset";
+  initialHasMore?: boolean;
+  /** The clock every page of this scroll is ranked against. */
+  feedNow?: string;
 }
 
-export function FeedClient({ initialPosts, stories, profile, currentUserId, friendIds, manyFriends, reelSpotlights, slides }: FeedClientProps) {
+export function FeedClient({
+  initialPosts,
+  stories,
+  profile,
+  currentUserId,
+  reelSpotlights,
+  slides,
+  initialCursor = null,
+  initialMode = "offset",
+  initialHasMore,
+  feedNow,
+}: FeedClientProps) {
   const [tab, setTab] = useState<"feed" | "reels">("feed");
   const [posts, setPosts] = useState<PostWithAuthor[]>(initialPosts);
   const [loading, setLoading] = useState(false);
-  const [hasMore, setHasMore] = useState(initialPosts.length === 20);
+  const [feedError, setFeedError] = useState(false);
+  const [hasMore, setHasMore] = useState(initialHasMore ?? initialPosts.length >= 20);
   const [activeComments, setActiveComments] = useState<string | null>(null);
   const [storyOpen, setStoryOpen] = useState(false);
-  const [storyAuthor, setStoryAuthor] = useState<string | null>(null);
   const [currentProfile, setCurrentProfile] = useState(profile);
   // Show onboarding if gender not set OR onboarding_done is false
   const needsOnboarding = !currentProfile.onboarding_done && (
@@ -49,96 +62,172 @@ export function FeedClient({ initialPosts, stories, profile, currentUserId, frie
   );
   const [showOnboarding, setShowOnboarding] = useState(needsOnboarding);
   const pageRef = useRef(1);
+  // Where the next page starts. The database walks the feed by this cursor
+  // (migration 043); without it the page number is used instead.
+  const cursorRef = useRef<{ at: string; id: string; score: number | null } | null>(initialCursor);
+  // Which way the feed is being paged: by cursor, or by page number.
+  const modeRef = useRef<"cursor" | "offset">(initialMode);
+  // The moment the reader started scrolling. Every page of this scroll is
+  // ranked against the same clock, so the order of the feed never shifts
+  // halfway down it.
+  const nowRef = useRef<string>(feedNow || new Date().toISOString());
+  // The marker the observer watches, and the moment of the newest post on
+  // screen.
+  const sentinelRef = useRef<HTMLDivElement | null>(null);
+  const newestAtRef = useRef<string>(
+    initialPosts.length ? initialPosts[0].created_at : new Date().toISOString()
+  );
   // Stories keep coming in while the page is open: a friend publishing one
   // puts it in the tray without anybody reloading.
   const { stories: liveStories, setStories: setLiveStories } = useActiveStories(stories, currentUserId);
+  // One story viewer for the whole site: the feed opens stories through it.
+  const { openStory } = useStoryViewer();
 
   // /feed?tab=reels opens straight on the reels viewer (spotlight cards link here)
   useEffect(() => {
     if (new URLSearchParams(window.location.search).get("tab") === "reels") setTab("reels");
   }, []);
 
-  const buildFilter = useCallback(() =>
-    manyFriends
-      ? `visibility.eq.public,visibility.eq.friends,author_id.eq.${currentUserId}`
-      : friendIds.length > 0
-        ? `visibility.eq.public,and(visibility.eq.friends,author_id.in.(${[currentUserId, ...friendIds].join(",")})),author_id.eq.${currentUserId}`
-        : `visibility.eq.public,author_id.eq.${currentUserId}`,
-  [currentUserId, friendIds, manyFriends]);
-
+  /**
+   * Brings in the next page.
+   *
+   * The posts already on screen stay where they are: the new ones are
+   * appended below them, and a post that is already there is never added a
+   * second time.
+   */
   const loadMore = useCallback(async () => {
     if (loading || !hasMore) return;
     setLoading(true);
-    const supabase = createClient();
-    const from = pageRef.current * 20;
+    setFeedError(false);
 
-    const { data } = await supabase
-      .from("posts")
-      .select(`*, author:profiles(*), media:post_media(*)`)
-      .is("group_id", null)
-      .or(buildFilter())
-      .order("created_at", { ascending: false })
-      .range(from, from + 19);
+    try {
+      const query = new URLSearchParams({
+        limit: "20",
+        now: nowRef.current,
+      });
 
-    setLoading(false);
-    if (!data || data.length === 0) { setHasMore(false); return; }
-
-    const postIds = data.map((p) => p.id);
-    const [reactionsRes, savedRes] = await Promise.all([
-      supabase.from("reactions").select("post_id, type").eq("user_id", currentUserId).in("post_id", postIds),
-      supabase.from("saved_posts").select("post_id").eq("user_id", currentUserId).in("post_id", postIds),
-    ]);
-    const reactionMap = Object.fromEntries((reactionsRes.data || []).map((r) => [r.post_id, r.type]));
-    const savedSet = new Set((savedRes.data || []).map((s) => s.post_id));
-
-    const enriched = await attachFeedActivity(supabase, await signPostMedia(supabase, await attachSharedPosts(supabase, data.map((p) => ({
-      ...p,
-      user_reaction: reactionMap[p.id] || null,
-      is_saved: savedSet.has(p.id),
-    })))) as unknown as PostWithAuthor[]);
-
-    setPosts((prev) => [...prev, ...enriched]);
-    setHasMore(data.length === 20);
-    pageRef.current += 1;
-  }, [loading, hasMore, currentUserId, buildFilter]);
-
-  useEffect(() => {
-    const handler = () => {
-      if (tab !== "feed") return;
-      if (window.innerHeight + window.scrollY >= document.body.offsetHeight - 400) {
-        loadMore();
+      const cursor = cursorRef.current;
+      if (modeRef.current === "cursor" && cursor && cursor.score !== null) {
+        // Walk the feed by its cursor: the database keeps the order stable
+        // even while new posts arrive.
+        query.set("at", cursor.at);
+        query.set("id", cursor.id);
+        query.set("score", String(cursor.score));
+      } else {
+        query.set("page", String(pageRef.current));
       }
-    };
-    window.addEventListener("scroll", handler, { passive: true });
-    return () => window.removeEventListener("scroll", handler);
+
+      const res = await fetch(`/api/feed?${query.toString()}`);
+      if (!res.ok) throw new Error("feed request failed");
+      const data = await res.json();
+
+      const incoming: PostWithAuthor[] = Array.isArray(data.posts) ? data.posts : [];
+
+      setPosts((prev) => {
+        const seen = new Set(prev.map((p) => p.id));
+        const fresh = incoming.filter((p) => !seen.has(p.id));
+        return fresh.length ? [...prev, ...fresh] : prev;
+      });
+
+      if (data.nextCursor) cursorRef.current = data.nextCursor;
+      if (data.mode) modeRef.current = data.mode;
+      setHasMore(!!data.hasMore);
+      pageRef.current += 1;
+    } catch {
+      setFeedError(true);
+    } finally {
+      setLoading(false);
+    }
+  }, [loading, hasMore]);
+
+  // The next page is fetched as the reader comes near the bottom of the
+  // feed, not when the page happens to be scrolled.
+  useEffect(() => {
+    const node = sentinelRef.current;
+    if (!node || tab !== "feed") return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting) void loadMore();
+      },
+      { rootMargin: "800px 0px" }
+    );
+
+    observer.observe(node);
+    return () => observer.disconnect();
   }, [loadMore, tab]);
 
-  const refreshFeed = useCallback(async () => {
-    const supabase = createClient();
-    const { data } = await supabase
-      .from("posts")
-      .select(`*, author:profiles(*), media:post_media(*)`)
-      .is("group_id", null)
-      .or(buildFilter())
-      .order("created_at", { ascending: false })
-      .limit(20);
-    if (data) {
-      const [reactionsRes, savedRes] = await Promise.all([
-        supabase.from("reactions").select("post_id, type").eq("user_id", currentUserId).in("post_id", data.map((p) => p.id)),
-        supabase.from("saved_posts").select("post_id").eq("user_id", currentUserId).in("post_id", data.map((p) => p.id)),
-      ]);
-      const reactionMap = Object.fromEntries((reactionsRes.data || []).map((r) => [r.post_id, r.type]));
-      const savedSet = new Set((savedRes.data || []).map((s) => s.post_id));
-      const enriched = await attachFeedActivity(supabase, await signPostMedia(supabase, await attachSharedPosts(supabase, data.map((p) => ({
-        ...p,
-        user_reaction: reactionMap[p.id] || null,
-        is_saved: savedSet.has(p.id),
-      })))) as unknown as PostWithAuthor[]);
-      pageRef.current = 1;
-      setPosts(enriched);
-      setHasMore(data.length === 20);
+  /**
+   * Brings in the posts that arrived while the reader was on the page.
+   *
+   * A short poll keeps this working whatever the network does; once `posts`
+   * is in the realtime publication the subscription does the same job
+   * instantly.
+   */
+  const pullNewPosts = useCallback(async () => {
+    try {
+      const res = await fetch(
+        `/api/feed?after=${encodeURIComponent(newestAtRef.current)}&limit=10`
+      );
+      if (!res.ok) return;
+      const data = await res.json();
+      const incoming: PostWithAuthor[] = Array.isArray(data.posts) ? data.posts : [];
+      if (incoming.length === 0) return;
+
+      setPosts((prev) => {
+        const seen = new Set(prev.map((p) => p.id));
+        const fresh = incoming.filter((p) => !seen.has(p.id));
+        if (fresh.length === 0) return prev;
+        newestAtRef.current = fresh[0].created_at;
+        return [...fresh, ...prev];
+      });
+    } catch {
+      // The next tick tries again.
     }
-  }, [buildFilter, currentUserId]);
+  }, []);
+
+  useEffect(() => {
+    if (tab !== "feed") return;
+
+    const timer = window.setInterval(() => void pullNewPosts(), 45_000);
+    const onFocus = () => void pullNewPosts();
+    window.addEventListener("focus", onFocus);
+
+    const supabase = createClient();
+    const channel = supabase
+      .channel("feed-live")
+      .on(
+        "postgres_changes",
+        { event: "INSERT", schema: "public", table: "posts" },
+        () => void pullNewPosts()
+      )
+      .subscribe();
+
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", onFocus);
+      void supabase.removeChannel(channel);
+    };
+  }, [tab, pullNewPosts]);
+
+  const refreshFeed = useCallback(async () => {
+    try {
+      const res = await fetch(`/api/feed?page=1&limit=20&now=${encodeURIComponent(nowRef.current)}`);
+      if (!res.ok) return;
+      const data = await res.json();
+      const incoming: PostWithAuthor[] = Array.isArray(data.posts) ? data.posts : [];
+      if (incoming.length === 0) return;
+
+      pageRef.current = 2;
+      if (data.nextCursor) cursorRef.current = data.nextCursor;
+      if (data.mode) modeRef.current = data.mode;
+      newestAtRef.current = incoming[0].created_at;
+      setPosts(incoming);
+      setHasMore(!!data.hasMore);
+    } catch {
+      // Keep what is on screen; the next tick tries again.
+    }
+  }, []);
 
   function toggleComments(postId: string) {
     setActiveComments((prev) => (prev === postId ? null : postId));
@@ -179,7 +268,7 @@ export function FeedClient({ initialPosts, stories, profile, currentUserId, frie
         profile={profile}
         currentUserId={currentUserId}
         onCreate={() => setStoryOpen(true)}
-        onOpen={(authorId) => setStoryAuthor(authorId)}
+        onOpen={(authorId) => openStory(authorId)}
       />
 
       <FeaturedSlideshow slides={slides} />
@@ -216,32 +305,39 @@ export function FeedClient({ initialPosts, stories, profile, currentUserId, frie
       {posts.length === 0 && <ReelSpotlight spotlights={reelSpotlights} onOpen={() => setTab("reels")} />}
 
       {loading && (
-        <div className="space-y-4">
+        <div className="space-y-4" aria-live="polite" aria-busy="true">
           <PostSkeleton />
           <PostSkeleton />
         </div>
       )}
 
-      {!hasMore && posts.length > 0 && (
-        <p className="text-center text-sm text-[var(--text-secondary)] py-6">
-          You&apos;re all caught up!
-        </p>
+      {feedError && !loading && (
+        <div className="card p-4 text-center">
+          <p className="text-sm text-[var(--text-secondary)] mb-3">
+            The next posts did not load. The feed is still here.
+          </p>
+          <Button variant="secondary" size="sm" onClick={() => void loadMore()}>
+            Try again
+          </Button>
+        </div>
       )}
 
-      {/* The story viewer opens over the feed — clicking a story avatar never
-          sends anybody to another page. */}
-      {storyAuthor && (
-        <StoryViewer
-          stories={liveStories}
-          currentUserId={currentUserId}
-          startAuthorId={storyAuthor}
-          onClose={() => setStoryAuthor(null)}
-          onViewed={(storyId) =>
-            setLiveStories((p) => p.map((s) => (s.id === storyId ? { ...s, has_viewed: true } : s)))
-          }
-          onDelete={(storyId) => setLiveStories((p) => p.filter((s) => s.id !== storyId))}
-        />
+      {!hasMore && posts.length > 0 && (
+        <div className="py-8 text-center">
+          <p className="text-sm font-semibold text-[var(--text-primary)]">You&apos;re all caught up</p>
+          <p className="text-xs text-[var(--text-secondary)] mt-1">
+            There is nothing older in your feed. Follow more people or pages to fill it up.
+          </p>
+        </div>
       )}
+
+      {/* The observer watches this. When it comes into view the next page is
+          fetched, and the posts already on screen stay where they are. */}
+      <div ref={sentinelRef} aria-hidden="true" className="h-px w-full" />
+
+      {/* The story viewer is mounted once for the whole site, so a story
+          opened from the feed and a story opened from a profile behave the
+          same way. */}
 
       <CreateStory
         open={storyOpen}
