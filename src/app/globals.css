@@ -37,6 +37,8 @@
     --text-primary: #111827;
     --text-secondary: #6b7280;
     --border: #e5e7eb;
+    /* Count badges (see .badge) — blue, not red. */
+    --badge: #2563eb;
   }
 
   .dark {
@@ -404,8 +406,21 @@
     background-color: rgb(var(--b-400) / 0.08);
   }
 
+  /* Count badges (unread messages, unread notifications, request counts) are
+     blue. They used to be red, which read as "error" next to the champagne
+     gold of the brand. The colour lives in --badge so it can be retuned in
+     one place. */
   .badge {
-    @apply inline-flex items-center justify-center min-w-[1.25rem] h-5 px-1 text-xs font-bold bg-red-500 text-white rounded-full;
+    @apply inline-flex items-center justify-center min-w-[1.25rem] h-5 px-1 text-xs font-bold text-white rounded-full;
+    background-color: var(--badge);
+  }
+
+  /* The same pill shape for labels that are NOT counts (a keyword, a tag).
+     These stay neutral so a blue badge always means "you have N of these". */
+  .badge-muted {
+    @apply inline-flex items-center justify-center min-w-[1.25rem] h-5 px-1 text-xs font-bold rounded-full;
+    background-color: var(--border);
+    color: var(--text-secondary);
   }
 }
 

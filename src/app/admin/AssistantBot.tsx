@@ -218,7 +218,7 @@ export function AssistantBot({ settings, openFlags, resolved, checks }: Assistan
           {settings.keywords.length > 0 && (
             <div className="flex flex-wrap gap-1.5 mt-2">
               {settings.keywords.map((k) => (
-                <span key={k} className="badge">{k}</span>
+                <span key={k} className="badge-muted">{k}</span>
               ))}
             </div>
           )}
@@ -260,7 +260,7 @@ export function AssistantBot({ settings, openFlags, resolved, checks }: Assistan
               <div key={f.id} className="px-4 py-3 space-y-2">
                 <div className="flex items-center gap-2 flex-wrap text-xs">
                   <span className="font-mono bg-[var(--border)] px-2 py-0.5 rounded text-[var(--text-primary)]">{f.id.slice(0, 8)}</span>
-                  <span className="badge">{f.entity_type}</span>
+                  <span className="badge-muted">{f.entity_type}</span>
                   {f.matched_keyword && <span className="text-xs font-semibold text-red-600">“{f.matched_keyword}”</span>}
                   <span className="text-[var(--text-secondary)] ml-auto">{formatRelativeTime(f.created_at)}</span>
                 </div>
@@ -354,7 +354,7 @@ export function AssistantBot({ settings, openFlags, resolved, checks }: Assistan
             {resolved.map((f) => (
               <div key={f.id} className="flex items-center gap-2 px-4 py-2.5 text-xs text-[var(--text-secondary)]">
                 <span className="font-mono">{f.id.slice(0, 8)}</span>
-                <span className="badge">{f.entity_type}</span>
+                <span className="badge-muted">{f.entity_type}</span>
                 <span>{f.action === "hide" ? "hidden then restored" : "flagged then dismissed"}</span>
                 {f.author && <span className="truncate">@{f.author.username}</span>}
                 <span className="ml-auto">{f.resolved_at ? formatRelativeTime(f.resolved_at) : ""}</span>
