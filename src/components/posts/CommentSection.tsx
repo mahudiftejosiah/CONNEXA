@@ -1,11 +1,11 @@
 "use client";
 
 import { useState, useEffect, useCallback } from "react";
-import { Send, Trash2, ChevronDown } from "lucide-react";
+import { Send, Trash2, ChevronDown, EyeOff, Eye } from "lucide-react";
 import { Avatar } from "@/components/ui/Avatar";
 import { AccountBadge } from "@/components/ui/ProBadge";
 import { CommentSkeleton } from "@/components/ui/Skeleton";
-import { createComment, deleteComment } from "@/lib/actions/posts";
+import { createComment, deleteComment, hideComment } from "@/lib/actions/posts";
 import { formatRelativeTime } from "@/lib/utils";
 import { createClient } from "@/lib/supabase/client";
 import type { CommentWithAuthor, Profile } from "@/lib/supabase/types";
@@ -15,11 +15,13 @@ import Link from "next/link";
 interface CommentSectionProps {
   postId: string;
   currentProfile: Profile | null;
+  /** Who wrote the post. They may hide anything written on it. */
+  postAuthorId?: string;
 }
 
 const PER_PAGE = 10;
 
-export function CommentSection({ postId, currentProfile }: CommentSectionProps) {
+export function CommentSection({ postId, currentProfile, postAuthorId }: CommentSectionProps) {
   const [comments, setComments] = useState<CommentWithAuthor[]>([]);
   const [loading, setLoading] = useState(true);
   const [input, setInput] = useState("");
@@ -68,6 +70,24 @@ export function CommentSection({ postId, currentProfile }: CommentSectionProps) 
     toast.success("Comment deleted.");
   }
 
+  async function handleHide(commentId: string, hide: boolean) {
+    const res = await hideComment(commentId, hide);
+    if (res.error) { toast.error(res.error); return; }
+    setComments((prev) =>
+      prev.map((c) =>
+        c.id === commentId
+          ? { ...c, hidden: hide, hidden_at: hide ? new Date().toISOString() : null }
+          : c
+      )
+    );
+    toast.success(hide ? "Comment hidden." : "Comment is visible again.");
+  }
+
+  // The author of the post may hide anything written on it. Admins can too.
+  const canModerate = Boolean(
+    currentProfile && (currentProfile.id === postAuthorId || currentProfile.is_admin)
+  );
+
   return (
     <div className="border-t px-4 py-3 space-y-3" style={{ borderColor: "var(--border)" }}>
       {/* Input */}
@@ -109,7 +129,13 @@ export function CommentSection({ postId, currentProfile }: CommentSectionProps) 
             <div key={c.id} className="flex gap-2">
               <Avatar src={c.author.avatar_url} name={c.author.display_name} size={32} userId={c.author.id} username={c.author.username} />
               <div className="flex-1">
-                <div className="rounded-xl px-3 py-2" style={{ backgroundColor: "var(--bg)" }}>
+                <div
+                  className="rounded-xl px-3 py-2"
+                  style={{
+                    backgroundColor: "var(--bg)",
+                    opacity: c.hidden ? 0.55 : 1,
+                  }}
+                >
                   <Link
                     href={`/profile/${c.author.username}`}
                     className="text-sm font-semibold hover:underline flex items-center gap-1.5 min-w-0"
@@ -121,6 +147,11 @@ export function CommentSection({ postId, currentProfile }: CommentSectionProps) 
                   <p className="text-sm mt-0.5 whitespace-pre-wrap [overflow-wrap:anywhere]" style={{ color: "var(--text-primary)" }}>
                     {c.content}
                   </p>
+                  {c.hidden && (
+                    <p className="text-xs mt-1 flex items-center gap-1" style={{ color: "var(--text-secondary)" }}>
+                      <EyeOff className="w-3 h-3" /> Hidden from everyone but you
+                    </p>
+                  )}
                 </div>
                 <div className="flex items-center gap-3 mt-1 px-1">
                   <span className="text-xs" style={{ color: "var(--text-secondary)" }}>
@@ -132,6 +163,19 @@ export function CommentSection({ postId, currentProfile }: CommentSectionProps) 
                       className="text-xs text-red-500 hover:text-red-600 flex items-center gap-0.5"
                     >
                       <Trash2 className="w-3 h-3" /> Delete
+                    </button>
+                  )}
+                  {canModerate && (
+                    <button
+                      onClick={() => handleHide(c.id, !c.hidden)}
+                      className="text-xs hover:underline flex items-center gap-0.5"
+                      style={{ color: "var(--text-secondary)" }}
+                    >
+                      {c.hidden ? (
+                        <><Eye className="w-3 h-3" /> Unhide</>
+                      ) : (
+                        <><EyeOff className="w-3 h-3" /> Hide</>
+                      )}
                     </button>
                   )}
                 </div>

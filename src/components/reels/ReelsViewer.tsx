@@ -8,6 +8,7 @@ import {
   Clapperboard, ExternalLink, Info,
 } from "lucide-react";
 import { Avatar } from "@/components/ui/Avatar";
+import { useDataSaver } from "@/components/layout/DataSaverProvider";
 import { AccountBadge } from "@/components/ui/ProBadge";
 import { CommentSection } from "@/components/posts/CommentSection";
 import { toggleReaction, sharePost } from "@/lib/actions/posts";
@@ -76,6 +77,8 @@ function sourceInfo(reel: Reel): { label: string; url: string | null; note: stri
 
 export function ReelsViewer({ profile, fullscreen = false, onClose }: ReelsViewerProps) {
   const [reels, setReels] = useState<Reel[] | null>(null);
+  // Data Saver: a reel waits for the reader instead of starting by itself.
+  const dataSaver = useDataSaver();
   const [failed, setFailed] = useState(false);
   const [muted, setMuted] = useState(true);
   const [volume, setVolume] = useState(80);
@@ -346,6 +349,7 @@ export function ReelsViewer({ profile, fullscreen = false, onClose }: ReelsViewe
                   loop
                   playsInline
                   muted={muted}
+                  preload={dataSaver ? "none" : "auto"}
                   className="h-full w-full object-cover"
                   onClick={() => togglePlay(idx)}
                 />
@@ -362,7 +366,7 @@ export function ReelsViewer({ profile, fullscreen = false, onClose }: ReelsViewe
                 <iframe
                   // remount on mute change so autoplay-with-sound works after unmute
                   key={`yt-${reel.external_id}-${muted}`}
-                  src={`https://www.youtube-nocookie.com/embed/${reel.external_id}?autoplay=1&mute=${muted ? 1 : 0}&playsinline=1&rel=0&controls=0&loop=1&enablejsapi=1&playlist=${reel.external_id}`}
+                  src={`https://www.youtube-nocookie.com/embed/${reel.external_id}?autoplay=${dataSaver ? 0 : 1}&mute=${muted ? 1 : 0}&playsinline=1&rel=0&controls=0&loop=1&enablejsapi=1&playlist=${reel.external_id}`}
                   allow="autoplay; encrypted-media; picture-in-picture"
                   allowFullScreen
                   className="h-full w-full"
@@ -546,7 +550,7 @@ export function ReelsViewer({ profile, fullscreen = false, onClose }: ReelsViewe
               <X className="w-4 h-4 text-[var(--text-secondary)]" />
             </button>
           </div>
-          <CommentSection postId={commenting.id} currentProfile={profile} />
+          <CommentSection postId={commenting.id} currentProfile={profile} postAuthorId={commenting.author.id} />
         </div>
       )}
     </div>

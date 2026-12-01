@@ -10,8 +10,8 @@ export type PostVisibility = "public" | "friends" | "only_me"
 export type Gender = "male" | "female" | "other"
 export type MessageAttachmentKind = "image" | "video" | "file"
 export type FriendRequestStatus = "pending" | "accepted" | "rejected"
-export type GroupRole = "owner" | "admin" | "member"
-export type GroupVisibility = "public" | "private"
+export type GroupRole = "owner" | "admin" | "moderator" | "member"
+export type GroupVisibility = "public" | "private" | "hidden"
 export type ReportStatus = "pending" | "reviewed" | "resolved" | "dismissed"
 export type NotificationType =
   | "friend_request"
@@ -65,6 +65,18 @@ export interface Database {
           story_audience?: "public" | "friends"
           followers_visibility?: "public" | "friends" | "only_me"
           search_visibility?: "public" | "friends" | "nobody"
+          // The privacy and account-lifecycle settings, added by migration 044.
+          tagging_permission?: "everyone" | "friends" | "nobody"
+          mention_permission?: "everyone" | "friends" | "nobody"
+          friend_request_permission?: "everyone" | "friends_of_friends"
+          call_permission?: "everyone" | "friends" | "following" | "nobody"
+          show_online?: boolean
+          show_last_seen?: boolean
+          show_read_receipts?: boolean
+          deactivated_at?: string | null
+          deactivation_note?: string | null
+          deletion_requested_at?: string | null
+          deletion_scheduled_for?: string | null
           created_at: string
           updated_at: string
           last_seen?: string | null
@@ -89,6 +101,8 @@ export interface Database {
           share_count: number
           created_at: string
           updated_at: string
+          // Migration 044: who may comment on this post at all.
+          comment_permission?: "everyone" | "friends" | "nobody"
         }
         Insert: Partial<Omit<Database["public"]["Tables"]["posts"]["Row"], "id" | "reaction_count" | "comment_count" | "share_count" | "created_at" | "updated_at">>
         Update: Partial<Pick<Database["public"]["Tables"]["posts"]["Row"], "content" | "visibility" | "updated_at">>
@@ -163,6 +177,10 @@ export interface Database {
           reaction_count: number
           reply_count: number
           hidden?: boolean
+          // Migration 044: hiding a comment is not deleting it.
+          hidden_by?: string | null
+          hidden_at?: string | null
+          hidden_reason?: string | null
           created_at: string
           updated_at: string
         }
@@ -250,9 +268,15 @@ export interface Database {
           updated_at: string
           last_message_at: string | null
           direct_key: string | null
+          // Migration 044: a conversation from somebody who is not a friend
+          // waits as a request until the recipient accepts it.
+          request_state?: "pending" | "accepted" | "declined"
+          request_from?: string | null
+          is_group?: boolean
+          group_id?: string | null
         }
         Insert: Partial<Omit<Database["public"]["Tables"]["conversations"]["Row"], "id" | "created_at" | "updated_at">>
-        Update: Partial<Pick<Database["public"]["Tables"]["conversations"]["Row"], "last_message_at" | "updated_at" | "direct_key">>
+        Update: Partial<Pick<Database["public"]["Tables"]["conversations"]["Row"], "last_message_at" | "updated_at" | "direct_key" | "request_state" | "request_from" | "is_group" | "group_id">>
       }
       conversation_participants: {
         Row: {
@@ -278,6 +302,10 @@ export interface Database {
           attachment_kind: MessageAttachmentKind | null
           attachment_name: string | null
           attachment_size: number | null
+          // Migration 044: chat media expires 24 hours after it is sent. The
+          // text of the message stays; only the media goes.
+          attachment_expires_at?: string | null
+          attachment_bucket?: string
           view_once: boolean
           viewed_at: string | null
           edited_at: string | null
@@ -287,6 +315,10 @@ export interface Database {
           reply_to: string | null
           forwarded_from: string | null
           story_id: string | null
+          // Migration 044: the two ticks. "Delivered" means the message reached
+          // the other device; "read" means the other person opened the chat.
+          delivered_at?: string | null
+          read_at?: string | null
         }
         Insert: Partial<Omit<Database["public"]["Tables"]["messages"]["Row"], "id" | "is_read" | "created_at">>
         Update: Partial<Omit<Database["public"]["Tables"]["messages"]["Row"], "id" | "conversation_id" | "sender_id" | "created_at">>
@@ -309,6 +341,8 @@ export interface Database {
           name: string
           description: string | null
           image_url: string | null
+          cover_url?: string | null
+          category?: string
           visibility: GroupVisibility
           owner_id: string
           member_count: number
@@ -316,7 +350,7 @@ export interface Database {
           updated_at: string
         }
         Insert: Partial<Omit<Database["public"]["Tables"]["groups"]["Row"], "id" | "member_count" | "created_at" | "updated_at">>
-        Update: Partial<Pick<Database["public"]["Tables"]["groups"]["Row"], "name" | "description" | "image_url" | "visibility" | "updated_at">>
+        Update: Partial<Pick<Database["public"]["Tables"]["groups"]["Row"], "name" | "description" | "image_url" | "cover_url" | "category" | "visibility" | "updated_at">>
       }
       group_memberships: {
         Row: {
@@ -324,10 +358,12 @@ export interface Database {
           group_id: string
           user_id: string
           role: GroupRole
+          // Migration 044: a join request for a private group waits here.
+          status?: "pending" | "member"
           created_at: string
         }
         Insert: Partial<Omit<Database["public"]["Tables"]["group_memberships"]["Row"], "id" | "created_at">>
-        Update: Partial<Pick<Database["public"]["Tables"]["group_memberships"]["Row"], "role">>
+        Update: Partial<Pick<Database["public"]["Tables"]["group_memberships"]["Row"], "role" | "status">>
       }
       notifications: {
         Row: {
@@ -406,6 +442,15 @@ export interface Database {
           density?: "comfortable" | "compact"
           language?: string
           region?: string
+          // The notification categories and Data Saver, added by migration 044.
+          notify_likes?: boolean
+          notify_mentions?: boolean
+          notify_tags?: boolean
+          notify_marketplace?: boolean
+          notify_security?: boolean
+          notify_message_requests?: boolean
+          who_can_notify?: "everyone" | "friends" | "following" | "nobody"
+          data_saver?: boolean
           created_at: string
           updated_at: string
         }
@@ -1086,6 +1131,10 @@ export interface Database {
         Args: { p_other: string }
         Returns: string
       }
+      respond_to_message_request: {
+        Args: { p_conversation: string; p_accept: boolean }
+        Returns: boolean
+      }
       conversation_last_messages: {
         Args: { p_conversation_ids: string[] }
         Returns: Database["public"]["Tables"]["messages"]["Row"][]
@@ -1115,6 +1164,14 @@ export interface Database {
           updated_at: string
           rank_score: number
         }[]
+      }
+      can_notify: {
+        Args: { p_target: string; p_category: string }
+        Returns: boolean
+      }
+      purge_expired_chat_media: {
+        Args: Record<string, never>
+        Returns: { cleared_messages: number; files: { bucket: string; path: string }[] }[]
       }
       list_open_quizzes: {
         Args: Record<string, never>
@@ -1242,7 +1299,7 @@ export type ColorTheme = "follow_site" | "connexa" | "crimson" | "ocean" | "viol
 // A name, an avatar and a link. The PRO columns are optional because they only
 // arrive when the query asked for them; a badge simply does not render without.
 export type MiniProfile = Pick<Profile, "id" | "username" | "display_name" | "avatar_url">
-  & Partial<Pick<Profile, "is_verified" | "pro_expires_at">>
+  & Partial<Pick<Profile, "is_verified" | "pro_expires_at" | "gender">>
 
 export type PostWithAuthor = Post & {
   author: Profile

@@ -2,6 +2,19 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 
 const SIGNED_URL_TTL_SECONDS = 60 * 60 * 6;
 
+/**
+ * How a file is served.
+ *
+ * Data Saver asks for a smaller copy of an image: the storage service
+ * resizes it on the way out, so the reader downloads a fraction of the bytes.
+ */
+export type MediaSignOptions = {
+  /** Serve images at this width instead of the original size. */
+  width?: number;
+  /** Image quality, 20-100. */
+  quality?: number;
+};
+
 // Accepts both the browser client and the SSR client (typed with the Database
 // schema) without fighting supabase-js generic variance.
 type MediaClient = { storage: SupabaseClient["storage"] };
@@ -9,7 +22,8 @@ type MediaClient = { storage: SupabaseClient["storage"] };
 async function signPaths(
   supabase: MediaClient,
   bucket: string,
-  paths: (string | null | undefined)[]
+  paths: (string | null | undefined)[],
+  options: MediaSignOptions = {}
 ): Promise<Map<string, string>> {
   // Legacy rows may still hold absolute URLs (avatars/covers are public by design).
   const unique = Array.from(
@@ -18,50 +32,117 @@ async function signPaths(
   const map = new Map<string, string>();
   if (unique.length === 0) return map;
 
-  const { data, error } = await supabase.storage
-    .from(bucket)
-    .createSignedUrls(unique, SIGNED_URL_TTL_SECONDS);
-  if (!error && data) {
-    data.forEach((entry, i) => {
-      if (entry?.signedUrl) map.set(unique[i], entry.signedUrl);
-    });
+  // Without a width the bulk call is one round trip for the whole list.
+  if (!options.width) {
+    const { data, error } = await supabase.storage
+      .from(bucket)
+      .createSignedUrls(unique, SIGNED_URL_TTL_SECONDS);
+    if (!error && data) {
+      data.forEach((entry, i) => {
+        if (entry?.signedUrl) map.set(unique[i], entry.signedUrl);
+      });
+    }
+    return map;
   }
+
+  // With a width every file needs its own signature, because the resize is
+  // baked into it. The calls run together, so this is one round trip's worth
+  // of waiting rather than one after another.
+  const signed = await Promise.all(
+    unique.map(async (path) => {
+      const { data, error } = await supabase.storage
+        .from(bucket)
+        .createSignedUrl(path, SIGNED_URL_TTL_SECONDS, {
+          transform: {
+            width: options.width,
+            resize: "cover",
+            quality: options.quality ?? 55,
+          },
+        });
+      return error ? null : data?.signedUrl ?? null;
+    })
+  );
+  signed.forEach((url, i) => {
+    if (url) map.set(unique[i], url);
+  });
   return map;
 }
 
 /**
  * Replaces storage paths in `media[].url` (and shared-post media) with
  * time-limited signed URLs. Mutates and returns the same array.
+ *
+ * Only images are resized. A video or a voice note is signed as it is: the
+ * storage service cannot shrink one, and pretending otherwise would break
+ * the file.
  */
-export async function signPostMedia<T>(supabase: MediaClient, posts: T[]): Promise<T[]> {
-  const urls: (string | null | undefined)[] = [];
+export async function signPostMedia<T>(
+  supabase: MediaClient,
+  posts: T[],
+  options: MediaSignOptions = {}
+): Promise<T[]> {
+  const imagePaths: string[] = [];
+  const otherPaths: string[] = [];
+
   for (const p of posts as any[]) {
     for (const list of [p?.media, p?.shared_post?.media]) {
-      if (Array.isArray(list)) urls.push(...list.map((m: any) => m?.url));
+      if (!Array.isArray(list)) continue;
+      for (const m of list) {
+        if (!m?.url) continue;
+        if (m?.type === "image") imagePaths.push(m.url);
+        else otherPaths.push(m.url);
+      }
     }
   }
-  const map = await signPaths(supabase, "post-media", urls);
-  if (map.size === 0) return posts;
+
+  const [imageMap, otherMap] = await Promise.all([
+    signPaths(supabase, "post-media", imagePaths, options),
+    signPaths(supabase, "post-media", otherPaths),
+  ]);
+
+  if (imageMap.size === 0 && otherMap.size === 0) return posts;
+
   for (const p of posts as any[]) {
     for (const list of [p?.media, p?.shared_post?.media]) {
       if (Array.isArray(list)) {
-        for (const m of list) if (map.has(m.url)) m.url = map.get(m.url)!;
+        for (const m of list) {
+          if (imageMap.has(m.url)) m.url = imageMap.get(m.url)!;
+          else if (otherMap.has(m.url)) m.url = otherMap.get(m.url)!;
+        }
       }
     }
   }
   return posts;
 }
 
-/** Replaces `media_url` storage paths on story rows with signed URLs. */
-export async function signStoryMedia<T>(supabase: MediaClient, stories: T[]): Promise<T[]> {
-  const map = await signPaths(
-    supabase,
-    "stories",
-    (stories as any[]).map((s) => s?.media_url)
-  );
-  if (map.size === 0) return stories;
+/**
+ * Replaces `media_url` storage paths on story rows with signed URLs. Only a
+ * story that is a picture is resized; a video is signed as it is.
+ */
+export async function signStoryMedia<T>(
+  supabase: MediaClient,
+  stories: T[],
+  options: MediaSignOptions = {}
+): Promise<T[]> {
+  const imagePaths: (string | null | undefined)[] = [];
+  const otherPaths: (string | null | undefined)[] = [];
+
   for (const s of stories as any[]) {
-    if (map.has(s.media_url)) s.media_url = map.get(s.media_url)!;
+    if (!s?.media_url) continue;
+    if (s?.media_type === "image") imagePaths.push(s.media_url);
+    else otherPaths.push(s.media_url);
+  }
+
+  const [imageMap, otherMap] = await Promise.all([
+    signPaths(supabase, "stories", imagePaths, options),
+    signPaths(supabase, "stories", otherPaths),
+  ]);
+
+  if (imageMap.size === 0 && otherMap.size === 0) return stories;
+
+  for (const s of stories as any[]) {
+    if (imageMap.has(s.media_url)) s.media_url = imageMap.get(s.media_url)!;
+    else if (otherMap.has(s.media_url)) s.media_url = otherMap.get(s.media_url)!;
   }
   return stories;
 }

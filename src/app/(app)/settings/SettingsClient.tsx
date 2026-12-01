@@ -18,7 +18,9 @@ import {
   updatePrivacySettings,
   updateAccountContact,
   changePassword,
-  requestAccountDeletion,
+  deactivateAccount,
+  reactivateAccount,
+  requestPermanentDeletion,
 } from "@/lib/actions/profile";
 import { setVisitActivityHidden } from "@/lib/actions/pro";
 import { THEME_CHOICES } from "@/lib/themes";
@@ -67,6 +69,15 @@ type Prefs = {
   notify_push: boolean;
   notify_follows: boolean;
   notify_pages: boolean;
+  // The finer-grained categories, added by migration 044.
+  notify_likes: boolean;
+  notify_mentions: boolean;
+  notify_tags: boolean;
+  notify_marketplace: boolean;
+  notify_security: boolean;
+  notify_message_requests: boolean;
+  who_can_notify: "everyone" | "friends" | "following" | "nobody";
+  data_saver: boolean;
   default_post_visibility: "public" | "friends" | "only_me";
   theme: "light" | "dark" | "system";
   color_theme: ColorTheme;
@@ -84,6 +95,14 @@ type Audience = {
   followers_visibility: "public" | "friends" | "only_me";
   search_visibility: "public" | "friends" | "nobody";
   profile_visibility: "public" | "friends" | "private";
+  // The interaction controls and the three presence switches, added by 044.
+  tagging_permission: "everyone" | "friends" | "nobody";
+  mention_permission: "everyone" | "friends" | "nobody";
+  friend_request_permission: "everyone" | "friends_of_friends";
+  call_permission: "everyone" | "friends" | "following" | "nobody";
+  show_online: boolean;
+  show_last_seen: boolean;
+  show_read_receipts: boolean;
 };
 
 const DEFAULT_PREFS: Prefs = {
@@ -95,6 +114,14 @@ const DEFAULT_PREFS: Prefs = {
   notify_push: true,
   notify_follows: true,
   notify_pages: true,
+  notify_likes: true,
+  notify_mentions: true,
+  notify_tags: true,
+  notify_marketplace: true,
+  notify_security: true,
+  notify_message_requests: true,
+  who_can_notify: "everyone",
+  data_saver: false,
   default_post_visibility: "public",
   theme: "system",
   color_theme: "follow_site",
@@ -112,6 +139,13 @@ const DEFAULT_AUDIENCE: Audience = {
   followers_visibility: "public",
   search_visibility: "public",
   profile_visibility: "public",
+  tagging_permission: "everyone",
+  mention_permission: "everyone",
+  friend_request_permission: "everyone",
+  call_permission: "everyone",
+  show_online: true,
+  show_last_seen: true,
+  show_read_receipts: true,
 };
 
 export function SettingsClient({
@@ -140,6 +174,14 @@ export function SettingsClient({
           notify_push: initPrefs.notify_push ?? true,
           notify_follows: initPrefs.notify_follows ?? true,
           notify_pages: initPrefs.notify_pages ?? true,
+          notify_likes: initPrefs.notify_likes ?? true,
+          notify_mentions: initPrefs.notify_mentions ?? true,
+          notify_tags: initPrefs.notify_tags ?? true,
+          notify_marketplace: initPrefs.notify_marketplace ?? true,
+          notify_security: initPrefs.notify_security ?? true,
+          notify_message_requests: initPrefs.notify_message_requests ?? true,
+          who_can_notify: initPrefs.who_can_notify ?? "everyone",
+          data_saver: initPrefs.data_saver ?? false,
           default_post_visibility: initPrefs.default_post_visibility,
           theme: initPrefs.theme,
           color_theme: initPrefs.color_theme,
@@ -160,10 +202,18 @@ export function SettingsClient({
     followers_visibility: (profile.followers_visibility ?? DEFAULT_AUDIENCE.followers_visibility) as Audience["followers_visibility"],
     search_visibility: (profile.search_visibility ?? DEFAULT_AUDIENCE.search_visibility) as Audience["search_visibility"],
     profile_visibility: profile.profile_visibility,
+    tagging_permission: (profile.tagging_permission ?? DEFAULT_AUDIENCE.tagging_permission) as Audience["tagging_permission"],
+    mention_permission: (profile.mention_permission ?? DEFAULT_AUDIENCE.mention_permission) as Audience["mention_permission"],
+    friend_request_permission: (profile.friend_request_permission ?? DEFAULT_AUDIENCE.friend_request_permission) as Audience["friend_request_permission"],
+    call_permission: (profile.call_permission ?? DEFAULT_AUDIENCE.call_permission) as Audience["call_permission"],
+    show_online: profile.show_online ?? true,
+    show_last_seen: profile.show_last_seen ?? true,
+    show_read_receipts: profile.show_read_receipts ?? true,
   }));
 
   const [phone, setPhone] = useState(profile.phone ?? "");
   const [emailDraft, setEmailDraft] = useState(email);
+  const [deactivationNote, setDeactivationNote] = useState("");
   const [hideVisits, setHideVisits] = useState(!!profile.hide_visit_activity);
   const [savingVisits, setSavingVisits] = useState(false);
   const [savingPrefs, setSavingPrefs] = useState(false);
@@ -281,11 +331,35 @@ export function SettingsClient({
 
   async function handleDeleteAccount() {
     setDeletingAccount(true);
-    const res = await requestAccountDeletion();
-    if (res.error) { toast.error(res.error); setDeletingAccount(false); return; }
-    const supabase = createClient();
-    await supabase.auth.signOut();
-    router.push("/");
+    const res = await requestPermanentDeletion();
+    setDeletingAccount(false);
+    if (res.error) { toast.error(res.error); return; }
+    const when = res.scheduledFor
+      ? new Date(res.scheduledFor).toLocaleDateString()
+      : "in 30 days";
+    toast.success(
+      `Your account is due to be removed on ${when}. Until then everything still works as usual.`
+    );
+    router.refresh();
+  }
+
+  async function handleDeactivate() {
+    setSavingAccount(true);
+    const res = await deactivateAccount(deactivationNote);
+    setSavingAccount(false);
+    if (res.error) { toast.error(res.error); return; }
+    setDeactivationNote("");
+    toast.success("Your account is closed. Nothing was deleted.");
+    router.refresh();
+  }
+
+  async function handleReactivate() {
+    setSavingAccount(true);
+    const res = await reactivateAccount();
+    setSavingAccount(false);
+    if (res.error) { toast.error(res.error); return; }
+    toast.success("Your account is open again.");
+    router.refresh();
   }
 
   async function signOutOtherDevices() {
@@ -441,16 +515,76 @@ export function SettingsClient({
               <div className="border-t pt-4" style={{ borderColor: "var(--border)" }}>
                 <h3 className="font-semibold text-[var(--text-primary)]">Account management</h3>
                 <p className="text-xs text-[var(--text-secondary)] mt-0.5 mb-3">
-                  Sign out of this device, or close the account for good.
+                  Sign out of this device, close the account for a while, or ask for it to be
+                  removed for good.
                 </p>
+
+                {profile.deactivated_at ? (
+                  <div className="rounded-xl p-4 mb-4" style={{ backgroundColor: "var(--bg)" }}>
+                    <p className="text-sm font-semibold text-[var(--text-primary)]">
+                      This account is closed.
+                    </p>
+                    <p className="text-xs text-[var(--text-secondary)] mt-1">
+                      Closed on {new Date(profile.deactivated_at).toLocaleDateString()}. Nothing was
+                      deleted, and you can open it again whenever you like.
+                    </p>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      className="mt-3"
+                      loading={savingAccount}
+                      onClick={() => void handleReactivate()}
+                    >
+                      Open my account again
+                    </Button>
+                  </div>
+                ) : (
+                  <div className="rounded-xl p-4 mb-4" style={{ backgroundColor: "var(--bg)" }}>
+                    <label className="label" htmlFor="set-deactivation-note">
+                      Close the account for a while
+                    </label>
+                    <p className="text-xs text-[var(--text-secondary)] mt-0.5 mb-2">
+                      Your profile and posts stay, but the account stops showing as an active
+                      member. You can reopen it at any time.
+                    </p>
+                    <textarea
+                      id="set-deactivation-note"
+                      className="input min-h-[70px]"
+                      placeholder="Why you are closing it (optional)"
+                      maxLength={500}
+                      value={deactivationNote}
+                      onChange={(e) => setDeactivationNote(e.target.value)}
+                    />
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      className="mt-3"
+                      loading={savingAccount}
+                      onClick={() => void handleDeactivate()}
+                    >
+                      Close my account
+                    </Button>
+                  </div>
+                )}
+
                 <div className="flex flex-wrap gap-3">
                   <Button variant="ghost" icon={<LogOut className="w-4 h-4" />} onClick={() => setConfirmLogout(true)}>
                     Log out
                   </Button>
                   <Button variant="danger" icon={<Trash2 className="w-4 h-4" />} onClick={() => setConfirmDelete(true)}>
-                    Request account deletion
+                    Delete my account permanently
                   </Button>
                 </div>
+
+                {profile.deletion_requested_at && (
+                  <p className="text-xs text-[var(--text-secondary)] mt-3">
+                    Deletion was requested on{" "}
+                    {new Date(profile.deletion_requested_at).toLocaleDateString()}
+                    {profile.deletion_scheduled_for &&
+                      ` and the account is due to be removed on ${new Date(profile.deletion_scheduled_for).toLocaleDateString()}`}
+                    . Until then it works as usual.
+                  </p>
+                )}
               </div>
             </div>
           )}
@@ -483,6 +617,85 @@ export function SettingsClient({
                     { value: "nobody", label: "Nobody" },
                   ]}
                 />
+              </div>
+
+              <div className="border-t pt-4" style={{ borderColor: "var(--border)" }}>
+                <h3 className="font-semibold text-[var(--text-primary)]">How people may interact with you</h3>
+                <p className="text-xs text-[var(--text-secondary)] mt-0.5 mb-3">
+                  Each of these is checked by the database itself, so a setting here is not just a
+                  label on the page.
+                </p>
+                <SettingSelect
+                  label="Who can tag you in a post"
+                  description="When somebody puts your name on a picture or a post."
+                  value={audience.tagging_permission}
+                  onChange={(v) => setAudience((p) => ({ ...p, tagging_permission: v as Audience["tagging_permission"] }))}
+                  options={[
+                    { value: "everyone", label: "Everyone" },
+                    { value: "friends", label: "My friends" },
+                    { value: "nobody", label: "Nobody" },
+                  ]}
+                />
+                <SettingSelect
+                  label="Who can mention you"
+                  description="When somebody writes your name in a post or a comment."
+                  value={audience.mention_permission}
+                  onChange={(v) => setAudience((p) => ({ ...p, mention_permission: v as Audience["mention_permission"] }))}
+                  options={[
+                    { value: "everyone", label: "Everyone" },
+                    { value: "friends", label: "My friends" },
+                    { value: "nobody", label: "Nobody" },
+                  ]}
+                />
+                <SettingSelect
+                  label="Who can send you a friend request"
+                  description="A request from somebody you have no mutual friend with is held for you to approve."
+                  value={audience.friend_request_permission}
+                  onChange={(v) => setAudience((p) => ({ ...p, friend_request_permission: v as Audience["friend_request_permission"] }))}
+                  options={[
+                    { value: "everyone", label: "Everyone" },
+                    { value: "friends_of_friends", label: "Friends of my friends" },
+                  ]}
+                />
+                <SettingSelect
+                  label="Who can call you"
+                  description="Voice and video calls. Calls are the one thing CONNEXA cannot deliver on its own — an SFU account is still needed."
+                  value={audience.call_permission}
+                  onChange={(v) => setAudience((p) => ({ ...p, call_permission: v as Audience["call_permission"] }))}
+                  options={[
+                    { value: "everyone", label: "Everyone" },
+                    { value: "friends", label: "My friends" },
+                    { value: "following", label: "People I follow" },
+                    { value: "nobody", label: "Nobody" },
+                  ]}
+                />
+              </div>
+
+              <div className="border-t pt-4" style={{ borderColor: "var(--border)" }}>
+                <h3 className="font-semibold text-[var(--text-primary)]">Online status and read receipts</h3>
+                <p className="text-xs text-[var(--text-secondary)] mt-0.5 mb-3">
+                  What other people are told about your activity in the chat.
+                </p>
+                <div className="divide-y" style={{ borderColor: "var(--border)" }}>
+                  <Toggle
+                    label="Show when I am online"
+                    description="Your chats show a green dot while you are signed in."
+                    on={audience.show_online}
+                    onChange={(v) => setAudience((p) => ({ ...p, show_online: v }))}
+                  />
+                  <Toggle
+                    label="Show when I was last seen"
+                    description="Your last-seen time appears under your name in a chat."
+                    on={audience.show_last_seen}
+                    onChange={(v) => setAudience((p) => ({ ...p, show_last_seen: v }))}
+                  />
+                  <Toggle
+                    label="Show that I have read a message"
+                    description="Your side of the chat shows the two blue ticks when you open a message."
+                    on={audience.show_read_receipts}
+                    onChange={(v) => setAudience((p) => ({ ...p, show_read_receipts: v }))}
+                  />
+                </div>
               </div>
 
               <div className="border-t pt-4" style={{ borderColor: "var(--border)" }}>
@@ -690,14 +903,65 @@ export function SettingsClient({
                   on={prefs.notify_group_activity}
                   onChange={(v) => setPrefs((p) => ({ ...p, notify_group_activity: v }))}
                 />
+                <Toggle
+                  label="Likes on my posts"
+                  description="Somebody reacts to something you wrote."
+                  on={prefs.notify_likes}
+                  onChange={(v) => setPrefs((p) => ({ ...p, notify_likes: v }))}
+                />
+                <Toggle
+                  label="Mentions"
+                  description="Somebody writes your name in a post or a comment."
+                  on={prefs.notify_mentions}
+                  onChange={(v) => setPrefs((p) => ({ ...p, notify_mentions: v }))}
+                />
+                <Toggle
+                  label="Tags"
+                  description="Somebody puts your name on a picture or a post."
+                  on={prefs.notify_tags}
+                  onChange={(v) => setPrefs((p) => ({ ...p, notify_tags: v }))}
+                />
+                <Toggle
+                  label="Marketplace"
+                  description="Something happens to a listing you posted."
+                  on={prefs.notify_marketplace}
+                  onChange={(v) => setPrefs((p) => ({ ...p, notify_marketplace: v }))}
+                />
+                <Toggle
+                  label="Message requests"
+                  description="Somebody you do not know writes to you. These always arrive, even when messages are off."
+                  on={prefs.notify_message_requests}
+                  onChange={(v) => setPrefs((p) => ({ ...p, notify_message_requests: v }))}
+                />
+                <Toggle
+                  label="Security and account alerts"
+                  description="A sign-in on a new device, a password change or a request about your account. These cannot be switched off."
+                  on={prefs.notify_security}
+                  onChange={(v) => setPrefs((p) => ({ ...p, notify_security: v }))}
+                />
               </div>
+
+              <SettingSelect
+                label="Who is allowed to notify me"
+                description="Security alerts always come through, whatever you choose here."
+                value={prefs.who_can_notify}
+                onChange={(v) => setPrefs((p) => ({ ...p, who_can_notify: v as Prefs["who_can_notify"] }))}
+                options={[
+                  { value: "everyone", label: "Everyone on CONNEXA" },
+                  { value: "friends", label: "My friends" },
+                  { value: "following", label: "People I follow" },
+                  { value: "nobody", label: "Nobody but me" },
+                ]}
+              />
 
               <Button
                 onClick={() =>
                   void savePrefs([
                     "notify_push", "notify_messages", "notify_friend_requests",
                     "notify_comments", "notify_reactions", "notify_follows",
-                    "notify_pages", "notify_group_activity",
+                    "notify_pages", "notify_group_activity", "notify_likes",
+                    "notify_mentions", "notify_tags", "notify_marketplace",
+                    "notify_security", "notify_message_requests", "who_can_notify",
                   ])
                 }
                 loading={savingPrefs}
@@ -816,10 +1080,27 @@ export function SettingsClient({
                 />
               </div>
 
+              <div className="border-t pt-4" style={{ borderColor: "var(--border)" }}>
+                <h3 className="font-semibold text-[var(--text-primary)] flex items-center gap-2">
+                  <Database className="w-4 h-4" /> Data Saver
+                </h3>
+                <p className="text-xs text-[var(--text-secondary)] mt-0.5 mb-3">
+                  For a metered connection or an old phone. Pictures arrive smaller, videos wait
+                  for you to press play, and the feed looks for new posts less often. Turn it off
+                  whenever you like.
+                </p>
+                <Toggle
+                  label="Data Saver"
+                  description="On: smaller pictures, no automatic video playback, fewer background requests. Off: everything loads at full size straight away."
+                  on={prefs.data_saver}
+                  onChange={(v) => setPrefs((p) => ({ ...p, data_saver: v }))}
+                />
+              </div>
+
               <Button
                 onClick={() =>
                   void savePrefs(
-                    ["color_theme", "theme", "reduce_motion", "high_contrast", "density"],
+                    ["color_theme", "theme", "reduce_motion", "high_contrast", "density", "data_saver"],
                     "Appearance saved."
                   )
                 }
@@ -930,8 +1211,8 @@ export function SettingsClient({
         onClose={() => setConfirmDelete(false)}
         onConfirm={handleDeleteAccount}
         title="Delete your account"
-        message="This will request deletion of your account and all data. You will be signed out immediately. This action cannot be undone."
-        confirmLabel="Yes, delete my account"
+        message="This records a request to remove your account and everything on it. You keep using CONNEXA for 30 days, and an administrator removes the account at the end of that time."
+        confirmLabel="Yes, request deletion"
         danger
         loading={deletingAccount}
       />

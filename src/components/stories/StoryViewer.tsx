@@ -2,12 +2,14 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import { X, Eye, Trash2, Send, Loader2, AlertTriangle, User } from "lucide-react";
+import { X, Eye, Trash2, Send, Loader2, AlertTriangle, User, Play } from "lucide-react";
 import { Avatar } from "@/components/ui/Avatar";
+import { useDataSaver } from "@/components/layout/DataSaverProvider";
 import { AccountBadge } from "@/components/ui/ProBadge";
 import { Modal } from "@/components/ui/Modal";
 import { createClient } from "@/lib/supabase/client";
 import { groupStories, playbackSequence, markStoryViewed } from "@/lib/stories";
+import { notifyUser } from "@/lib/notify";
 import { refreshStoryRings } from "@/components/layout/StoryRingProvider";
 import type {
   StoryWithAuthor,
@@ -59,6 +61,11 @@ export function StoryViewer({ stories, currentUserId, startAuthorId, onClose, on
   const [replyText,      setReplyText]      = useState("");
   const [emojiOpen,      setEmojiOpen]      = useState(false);
   const [viewersOpen,    setViewersOpen]    = useState(false);
+  // Data Saver: a story video waits for the reader instead of starting by
+  // itself, so nothing is downloaded on a metered connection.
+  const dataSaver = useDataSaver();
+  const [storyPlaying, setStoryPlaying] = useState(false);
+
   const [viewers,        setViewers]        = useState<{ viewer_id: string; created_at: string; profile?: Profile }[]>([]);
   const [viewersLoading, setViewersLoading] = useState(false);
 
@@ -102,6 +109,7 @@ export function StoryViewer({ stories, currentUserId, startAuthorId, onClose, on
     setMediaLoading(true);
     setMediaError(false);
     setProgress(0);
+    setStoryPlaying(false);
     setEmojiOpen(false);
     setReplyOpen(false);
     setRxPanelOpen(false);
@@ -313,7 +321,15 @@ export function StoryViewer({ stories, currentUserId, startAuthorId, onClose, on
             }
           }
         } catch { /* network hiccup */ }
-        void Promise.resolve(supabase.from("notifications").insert({ user_id: target.author_id, actor_id: currentUserId, type: "story_reaction", entity_id: target.id, entity_type: "story", message: `Someone reacted ${emoji} to your story` })).catch(() => {});
+        void notifyUser({
+          userId: target.author_id,
+          actorId: currentUserId,
+          category: "story_replies",
+          type: "story_reaction",
+          entityId: target.id,
+          entityType: "story",
+          message: `Someone reacted ${emoji} to your story`,
+        }).catch(() => {});
       })();
     }
   }
@@ -332,7 +348,15 @@ export function StoryViewer({ stories, currentUserId, startAuthorId, onClose, on
         if (err2) { toast.error("Could not send reply."); return; }
       } else { toast.error("Could not reply."); return; }
     }
-    void Promise.resolve(supabase.from("notifications").insert({ user_id: story.author_id, actor_id: currentUserId, type: "story_reply", entity_id: story.id, entity_type: "story", message: "Someone replied to your story" })).catch(() => {});
+    void notifyUser({
+      userId: story.author_id,
+      actorId: currentUserId,
+      category: "story_replies",
+      type: "story_reply",
+      entityId: story.id,
+      entityType: "story",
+      message: "Someone replied to your story",
+    }).catch(() => {});
     setReplyOpen(false);
     setReplyText("");
     toast.success(`Reply sent to ${story.author.display_name}.`);
@@ -458,12 +482,29 @@ export function StoryViewer({ stories, currentUserId, startAuthorId, onClose, on
           <img key={story.id} src={story.media_url} alt={story.caption || "Story"} className="w-full max-h-[80vh] object-contain"
             onLoad={() => setMediaLoading(false)} onError={() => { setMediaLoading(false); setMediaError(true); }} />
         ) : (
-          <video key={story.id} ref={videoRef} src={story.media_url} autoPlay playsInline
+          <video key={story.id} ref={videoRef} src={story.media_url} autoPlay={!dataSaver} playsInline
+            preload={dataSaver ? "metadata" : "auto"}
             onLoadedData={() => setMediaLoading(false)}
+            onPlay={() => setStoryPlaying(true)}
             onError={() => { setMediaLoading(false); setMediaError(true); }}
             onTimeUpdate={(e) => { const v = e.currentTarget; if (v.duration > 0) setProgress(Math.min(1, v.currentTime / v.duration)); }}
             onEnded={goNext}
             className="w-full max-h-[80vh] object-contain" />
+        )}
+
+        {/* Data Saver: a story video waits for the reader instead of starting
+            by itself, so nothing is downloaded on a metered connection. */}
+        {dataSaver && story.media_type === "video" && !mediaError && !storyPlaying && (
+          <button
+            type="button"
+            onClick={() => void videoRef.current?.play().catch(() => {})}
+            className="absolute inset-0 z-20 flex items-center justify-center"
+            aria-label="Play this story"
+          >
+            <span className="w-16 h-16 rounded-full bg-black/50 flex items-center justify-center">
+              <Play className="w-7 h-7 text-white" fill="currentColor" />
+            </span>
+          </button>
         )}
 
         {mediaLoading && !mediaError && (

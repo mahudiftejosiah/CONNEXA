@@ -143,6 +143,7 @@ Practical consequences:
 | 041 | `041_messaging_repair.sql` | **`messages` in the realtime publication**, `conversations.direct_key` + the merge of duplicate threads, `get_or_create_direct_conversation()`, the tightened `conv_participants_insert` policy, `story_reactions` table, `messages.story_id` |
 | 042 | `042_inbox_preview.sql` | `conversation_last_messages(uuid[])` — the newest message of every chat in one query, so the inbox preview is never the wrong one |
 | 043 | `043_pages_and_feed.sql` | **`posts` in the realtime publication**, `pages` + `page_followers`, `posts.page_id`, `feed_posts()` (ranked, cursor-paged), the audience/accessibility settings columns, `notifications.page_username`, `reel_embeds.source_url` |
+| 044 | `044_privacy_notifications_requests.sql` | the privacy + interaction permissions, `can_notify()`, blocking enforced in the policies, comment hiding, the 24-hour chat-media expiry, the delivered/read ticks, message requests, and the group privacy types |
 
 Data/seed files: `seed_profiles_1000.sql` (1000 demo accounts + their posts), `seed_activity.sql`,
 `seed_study_books.sql`, `seed_book_covers.sql`, `seed_book_descriptions.sql`; `demo-names.json`
@@ -266,6 +267,80 @@ sparse; expired story rows are filtered by `expires_at` but never physically del
 account deletion and admin "ban" write rows rather than removing the auth user. Present these as a
 menu, do not start them unprompted. (The `conversation_participants INSERT ... WITH CHECK (TRUE)`
 hole is now closed by 041 — it is no longer on this list.)
+
+### The APPROVED FEATURE ENHANCEMENTS brief (2026-11-30) — migration 044
+
+A 33-section brief the owner supplied as an attachment. The brief is at
+`C:\Users\MY PC\.minimax\v2\assets\2026\11\30\01-02-45-044-asset_20261130-010245-044_7398a32955ea_5512b4f0-pasted-text.txt`
+— read it before touching any of those sections; it is the source of truth for what was approved.
+
+**Migration 044 (`supabase/migrations/044_privacy_notifications_requests.sql`) is the foundation and
+is NOT yet pasted.** It is one file and it is idempotent. What it establishes:
+
+- `profiles`: `tagging_permission`, `mention_permission`, `friend_request_permission`
+  (everyone | friends_of_friends — the brief only allows those two), `call_permission`,
+  `show_online`, `show_last_seen`, `show_read_receipts`, `deactivated_at`, `deactivation_note`,
+  `deletion_requested_at`, `deletion_scheduled_for`.
+- `user_preferences`: `notify_likes`, `notify_mentions`, `notify_tags`, `notify_marketplace`,
+  `notify_security`, `notify_message_requests`, `who_can_notify`, `data_saver`.
+- `can_notify(uuid,text)` — SECURITY DEFINER; every notification write goes through
+  `src/lib/notify.ts`, which calls it first.
+- Blocking is now enforced in the database: `profiles_select`, `reactions_insert`,
+  `messages_insert`, `messages_select`, `group_memberships_insert` all refuse a blocked pair.
+- Comment moderation: `comments.hidden_by/hidden_at/hidden_reason`, `posts.comment_permission`,
+  a `comments_guard_content` trigger, and `recount_post_comments` which sets the **absolute**
+  visible count (so hidden comments cannot inflate the number).
+- Chat media expiry: `messages.attachment_expires_at`, `messages.attachment_bucket`, a BEFORE
+  INSERT trigger that sets the deadline to +24 hours (the database owns it, not the client),
+  `purge_expired_chat_media()` returning `files jsonb` as bucket/path pairs, and a `pg_cron`
+  schedule — the `DO` block is written so the paste still succeeds when `pg_cron` is off.
+- Delivery ticks: `messages.delivered_at`, `messages.read_at`.
+- Message requests: `conversations.request_state`, `conversations.request_from`,
+  `conversations.is_group`, `conversations.group_id`, a rewritten
+  `get_or_create_direct_conversation()` that creates a `pending` request for non-friends, and
+  `respond_to_message_request(uuid,bool)`.
+- Groups: `groups.cover_url`, `groups.category`, visibility widened to public|private|hidden,
+  `group_memberships.status` (pending|member), role widened to include `moderator`.
+
+**The 044 SQL file is idempotent and paste-safe.** It ends with `NOTIFY pgrst, 'reload schema';`
+and a verification `SELECT`.
+
+### What the code does with 044 (all of it degrades honestly before the paste)
+
+- `src/lib/notify.ts` — one `notifyUser()` for every notification. Falls back to a plain insert
+  when `can_notify` is missing, so a notification that already works is never swallowed.
+- `src/lib/actions/posts.ts` — `toggleReaction` now checks the insert error (an RLS-denied like
+  used to report success) and writes a `post_reaction` notice; `hideComment(commentId, hide,
+  reason)` hides without deleting.
+- `src/lib/actions/friends.ts` — `sendFriendRequest` honours `friend_request_permission`;
+  `toggleBlock` checks the insert error.
+- `src/lib/actions/profile.ts` — `updatePreferences` and `updatePrivacySettings` write **only the
+  fields the form carries**, and probe the 043 and 044 column groups separately so one missing
+  paste cannot swallow the other. New: `deactivateAccount`, `reactivateAccount`,
+  `requestPermanentDeletion` (30 days, records the date; nothing is deleted by the app).
+- `src/components/posts/ReactionsModal.tsx` — the "people who liked this" panel. The reaction
+  count on a post opens it instead of the comments.
+- `src/components/posts/CommentSection.tsx` — takes `postAuthorId`; the post's author and admins
+  get a Hide/Unhide button. Every call site passes it (PostCard, FeedClient, ReelsViewer).
+- `src/app/(app)/settings/SettingsClient.tsx` — the privacy, interaction, presence, notification
+  and Data Saver controls, plus account close/open and permanent deletion.
+- `src/app/(app)/messages/MessagesClient.tsx` — two ticks (sent / delivered / read) once 044 is
+  in place; the "Message requests" block with Accept and Decline; the countdown under a chat file.
+- `src/lib/data-saver.ts` + `src/components/layout/DataSaverProvider.tsx` — Data Saver. Pictures
+  are signed at 640 px wide through the Storage transform, videos do not autoplay, and the feed
+  polls every 180 s instead of 45 s.
+- `src/lib/purge-chat-media.ts` + `src/app/api/cron/purge-chat-media/route.ts` + `vercel.json` —
+  the 24-hour cleanup. The route refuses a request with neither a session nor `CRON_SECRET`.
+
+### Still owed for 044
+
+The owner must paste 044 **and** enable the `pg_cron` extension for the project in the Supabase
+dashboard (Database → Extensions) if the server-side timer is wanted. `vercel.json` asks Vercel for
+one run a day at 03:00; the route also runs when a reader opens their chats.
+
+**Careful with `CRON_SECRET`:** Vercel sends `Authorization: Bearer $CRON_SECRET` with a
+scheduled request. Without the variable set, the route only accepts a signed-in reader.
+
 
 ---
 
@@ -434,6 +509,12 @@ types file in the same commit.
   `git checkout 29efab8 -- AGENTS.md`. After any shell outage (`AGENT_SHELL_UNAVAILABLE`,
   `Parent-death guardian target registration timed out`) scan every changed file the same way
   before running a type check — the check will pass or fail on nonsense.
+- **It happened to a source file too.** On 2026-11-30 `src/app/(app)/messages/MessagesClient.tsx`
+  was wiped to 106 250 NUL bytes by the same kind of outage; the `read` tool then refused it with
+  "File appears to be binary (NUL bytes detected)". The recovery is
+  `git checkout -- "src/app/(app)/messages/MessagesClient.tsx"` — it was tracked, so the working
+  copy came straight back and the edits were redone. **A file the `read` tool calls binary is
+  almost certainly this, not really binary.** Scan first, restore, then redo the edits.
 - **Bash on this machine cannot redirect to a relative path** ("Git Bash write path cannot be mapped
   safely"). Use native Windows paths (`C:/Users/MY PC/Documents/CONNEXA/...`) and prefer the
   `edit`/`write` tools over `sed -i` in place.

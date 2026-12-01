@@ -5,6 +5,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import type { PostVisibility } from "@/lib/supabase/types";
 import { isValidImageType, isValidVideoType, isValidAudioType, MAX_IMAGE_SIZE, MAX_VIDEO_SIZE, MAX_AUDIO_SIZE } from "@/lib/utils";
+import { notifyUser } from "@/lib/notify";
 
 export async function createPost(formData: FormData) {
   const supabase = await createClient();
@@ -115,7 +116,49 @@ export async function toggleReaction(postId: string, type: string = "like") {
       return { action: "changed", type };
     }
   } else {
-    await supabase.from("reactions").insert({ user_id: user.id, post_id: postId, type });
+    const { error } = await supabase
+      .from("reactions")
+      .insert({ user_id: user.id, post_id: postId, type });
+
+    if (error) {
+      // A blocked person cannot like, and the database says so plainly.
+      return {
+        error:
+          error.code === "42501"
+            ? "You cannot react to this post."
+            : "That reaction could not be saved.",
+      };
+    }
+
+    // The person who wrote the post hears about the like, unless they have
+    // switched that category off.
+    const { data: post } = await supabase
+      .from("posts")
+      .select("author_id")
+      .eq("id", postId)
+      .single();
+
+    if (post && post.author_id !== user.id) {
+      const { data: profile } = await supabase
+        .from("profiles")
+        .select("display_name")
+        .eq("id", user.id)
+        .single();
+
+      await notifyUser(
+        {
+          userId: post.author_id,
+          actorId: user.id,
+          category: "likes",
+          type: "post_reaction",
+          entityId: postId,
+          entityType: "post",
+          message: `${profile?.display_name || "Someone"} liked your post`,
+        },
+        supabase
+      );
+    }
+
     return { action: "added", type };
   }
 }
@@ -180,14 +223,18 @@ export async function createComment(postId: string, content: string, parentId?: 
   const { data: post } = await supabase.from("posts").select("author_id").eq("id", postId).single();
   if (post && post.author_id !== user.id) {
     const { data: profile } = await supabase.from("profiles").select("display_name").eq("id", user.id).single();
-    await supabase.from("notifications").insert({
-      user_id: post.author_id,
-      actor_id: user.id,
-      type: "post_comment",
-      entity_id: postId,
-      entity_type: "post",
-      message: `${profile?.display_name || "Someone"} commented on your post`,
-    });
+    await notifyUser(
+      {
+        userId: post.author_id,
+        actorId: user.id,
+        category: "comments",
+        type: "post_comment",
+        entityId: postId,
+        entityType: "post",
+        message: `${profile?.display_name || "Someone"} commented on your post`,
+      },
+      supabase
+    );
   }
 
   // Assistant bot: returns nothing unless the admin has switched it on.
@@ -208,6 +255,62 @@ export async function deleteComment(commentId: string) {
   if (comment.author_id !== user.id && !profile?.is_admin) return { error: "Unauthorized" };
 
   await supabase.from("comments").delete().eq("id", commentId);
+  revalidatePath("/feed");
+  return { success: true };
+}
+
+/**
+ * Hides a comment without deleting it.
+ *
+ * The creator of the post may hide anything written on it, and an
+ * administrator may hide anything at all. The comment stays in the database
+ * and can be brought back, so hiding is never a quiet deletion.
+ */
+export async function hideComment(commentId: string, hide: boolean, reason?: string) {
+  const supabase = await createClient();
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) return { error: "Unauthorized" };
+
+  const { data: comment } = await supabase
+    .from("comments")
+    .select("author_id, post_id, posts!inner(author_id)")
+    .eq("id", commentId)
+    .single();
+
+  if (!comment) return { error: "Not found." };
+
+  const { data: profile } = await supabase
+    .from("profiles")
+    .select("is_admin")
+    .eq("id", user.id)
+    .single();
+
+  const postAuthorId = (comment.posts as unknown as { author_id: string } | null)?.author_id;
+  const isPostCreator = !!postAuthorId && postAuthorId === user.id;
+  if (!isPostCreator && !profile?.is_admin) {
+    return { error: "Only the person who wrote the post can hide a comment on it." };
+  }
+
+  const { error } = await supabase
+    .from("comments")
+    .update({
+      hidden: hide,
+      hidden_at: hide ? new Date().toISOString() : null,
+      hidden_by: hide ? user.id : null,
+      hidden_reason: hide ? reason?.slice(0, 200) || null : null,
+    })
+    .eq("id", commentId);
+
+  if (error) {
+    // Before migration 044 the hiding columns are not there yet.
+    return {
+      error:
+        error.message.includes("column") || error.code === "42703"
+          ? "Hiding a comment needs a one-time database update (migration 044)."
+          : error.message,
+    };
+  }
+
   revalidatePath("/feed");
   return { success: true };
 }

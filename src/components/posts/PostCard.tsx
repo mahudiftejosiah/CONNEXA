@@ -8,11 +8,13 @@ import {
   ThumbsUp, Mic, BadgeCheck,
 } from "lucide-react";
 import { Avatar } from "@/components/ui/Avatar";
+import { useDataSaver } from "@/components/layout/DataSaverProvider";
 import { PageLogo } from "@/components/pages/PageLogo";
 import { AccountBadge } from "@/components/ui/ProBadge";
 import { Modal, ConfirmDialog } from "@/components/ui/Modal";
 import { Button } from "@/components/ui/Button";
 import { CommentSection } from "@/components/posts/CommentSection";
+import { ReactionsModal } from "@/components/posts/ReactionsModal";
 import { createClient } from "@/lib/supabase/client";
 import { formatRelativeTime, cn } from "@/lib/utils";
 import { toggleReaction, toggleSavePost, deletePost, sharePost, updatePost, reportContent } from "@/lib/actions/posts";
@@ -51,6 +53,8 @@ const viewed = new Set<string>();
 
 export function PostCard({ post, currentUserId, commentsExpanded = false, onEdit, onComment, onShare, onRefresh }: PostCardProps) {
   const cardRef = useRef<HTMLElement | null>(null);
+  // Data Saver: a video is not downloaded until the reader asks for it.
+  const dataSaver = useDataSaver();
 
   // A view is a card that was actually on screen, once per person per day. The
   // unique (post, viewer, day) row drops every repeat, so a scrolling feed does
@@ -101,6 +105,7 @@ export function PostCard({ post, currentUserId, commentsExpanded = false, onEdit
   const [reportReason, setReportReason] = useState("");
   const [reporting, setReporting] = useState(false);
   const [commentsOpen, setCommentsOpen] = useState(false);
+  const [reactionsOpen, setReactionsOpen] = useState(false);
   const [commentsProfile, setCommentsProfile] = useState<Profile | null>(null);
 
   const isOwner = currentUserId === post.author_id;
@@ -357,7 +362,7 @@ export function PostCard({ post, currentUserId, commentsExpanded = false, onEdit
                   <audio src={m.url} controls className="w-full max-w-xs" />
                 </div>
               ) : (
-                <video src={m.url} controls className="w-full h-full object-cover" />
+                <video src={m.url} controls preload={dataSaver ? "none" : "metadata"} className="w-full h-full object-cover" />
               )}
               {i === 3 && post.media.length > 4 && (
                 <div className="absolute inset-0 bg-black/50 flex items-center justify-center">
@@ -384,7 +389,15 @@ export function PostCard({ post, currentUserId, commentsExpanded = false, onEdit
             ))}
           </div>
           <div className="flex items-center gap-3 text-[13px] text-[var(--text-secondary)]">
-            {totalReactions > 0 && <button onClick={openCommentsSectionFromSummary} className="hover:underline">{totalReactions} reaction{totalReactions > 1 ? "s" : ""}</button>}
+            {totalReactions > 0 && (
+              <button
+                onClick={() => setReactionsOpen(true)}
+                className="hover:underline"
+                aria-label={`See who liked this post (${totalReactions})`}
+              >
+                {totalReactions} reaction{totalReactions > 1 ? "s" : ""}
+              </button>
+            )}
             {post.comment_count > 0 && <button onClick={openCommentsSectionFromSummary} className="hover:underline">{post.comment_count} comment{post.comment_count > 1 ? "s" : ""}</button>}
             {post.share_count > 0 && <span>{post.share_count} repost{post.share_count > 1 ? "s" : ""}</span>}
           </div>
@@ -501,9 +514,18 @@ export function PostCard({ post, currentUserId, commentsExpanded = false, onEdit
       {/* Inline comments (used when parent doesn't manage them) */}
       {commentsOpen && !onComment && (
         <div className="px-4 pb-4 pt-3 border-t border-[var(--border)]">
-          <CommentSection postId={post.id} currentProfile={commentsProfile} />
+          <CommentSection postId={post.id} currentProfile={commentsProfile} postAuthorId={post.author_id} />
         </div>
       )}
+
+      {/* Who liked this */}
+      <ReactionsModal
+        open={reactionsOpen}
+        onClose={() => setReactionsOpen(false)}
+        faces={post.reaction_faces ?? []}
+        total={totalReactions}
+        postAuthor={post.author?.display_name}
+      />
 
       {/* Share modal */}
       <Modal open={shareOpen} onClose={() => setShareOpen(false)} title="Share this post" size="md">

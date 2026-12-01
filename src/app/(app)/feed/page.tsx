@@ -5,6 +5,11 @@ import { attachSharedPosts } from "@/lib/shared-posts";
 import { attachFeedActivity } from "@/lib/feed-activity";
 import { selectPosts } from "@/lib/feed";
 import { getLiveSlides } from "@/lib/slides";
+import {
+  readDataSaver,
+  DATA_SAVER_IMAGE_WIDTH,
+  DATA_SAVER_IMAGE_QUALITY,
+} from "@/lib/data-saver";
 import { AppLayout } from "@/components/layout/AppLayout";
 import { FeedClient } from "./FeedClient";
 import { REEL_POOL, shuffleTake } from "@/lib/reel-pool";
@@ -30,6 +35,13 @@ export default async function FeedPage() {
 
   const friendIds = (friendshipsRes.data || []).map((f) => f.friend_id);
   const manyFriends = friendIds.length > 100;
+
+  // Data Saver: the pictures in the feed are asked for smaller, so a slow
+  // connection is not spent on pixels nobody can see.
+  const dataSaver = await readDataSaver(supabase, user.id);
+  const mediaOptions = dataSaver
+    ? { width: DATA_SAVER_IMAGE_WIDTH, quality: DATA_SAVER_IMAGE_QUALITY }
+    : {};
 
   // Build story author IDs directly (avoid extra await by inlining the query)
   const [followingRes] = await Promise.all([
@@ -145,13 +157,15 @@ export default async function FeedPage() {
   const [feedStories, enrichedPosts] = await Promise.all([
     signStoryMedia(
       supabase,
-      stories.map((s) => ({ ...s, has_viewed: storyViewedSet.has(s.id) }))
+      stories.map((s) => ({ ...s, has_viewed: storyViewedSet.has(s.id) })),
+      mediaOptions
     ),
     attachFeedActivity(
       supabase,
       await signPostMedia(
         supabase,
-        await attachSharedPosts(supabase, basePosts)
+        await attachSharedPosts(supabase, basePosts),
+        mediaOptions
       ) as unknown as PostWithAuthor[]
     ),
   ]);

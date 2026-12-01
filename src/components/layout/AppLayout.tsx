@@ -4,8 +4,10 @@ import { MobileNav } from "./MobileNav";
 import { UnreadProvider } from "./UnreadProvider";
 import { StoryRingProvider } from "./StoryRingProvider";
 import { StoryViewerProvider } from "@/components/stories/StoryViewerProvider";
+import { DataSaverProvider } from "@/components/layout/DataSaverProvider";
 import { PresenceHeartbeat } from "./PresenceHeartbeat";
 import { getUnreadCounts } from "@/lib/unread-counts";
+import { readDataSaver } from "@/lib/data-saver";
 import { createClient } from "@/lib/supabase/server";
 import type { Profile } from "@/lib/supabase/types";
 
@@ -20,23 +22,28 @@ export async function AppLayout({ children, rightSidebar }: AppLayoutProps) {
 
   let profile: Profile | null = null;
   let isAdmin = false;
+  let dataSaver = false;
 
   if (user) {
-    const [profileRes, counts] = await Promise.all([
+    const [profileRes, counts, saver] = await Promise.all([
       supabase.from("profiles").select("*").eq("id", user.id).single(),
       getUnreadCounts(),
+      readDataSaver(supabase, user.id),
     ]);
     profile = profileRes.data;
     isAdmin = profile?.is_admin ?? false;
+    dataSaver = saver;
 
     return (
       <UnreadProvider userId={user.id} initial={counts}>
         <StoryRingProvider userId={user.id}>
           <StoryViewerProvider userId={user.id}>
-            <PresenceHeartbeat userId={user.id} />
-            <Shell signedIn profile={profile} isAdmin={isAdmin} rightSidebar={rightSidebar}>
-              {children}
-            </Shell>
+            <DataSaverProvider enabled={dataSaver}>
+              <PresenceHeartbeat userId={user.id} />
+              <Shell signedIn profile={profile} isAdmin={isAdmin} rightSidebar={rightSidebar}>
+                {children}
+              </Shell>
+            </DataSaverProvider>
           </StoryViewerProvider>
         </StoryRingProvider>
       </UnreadProvider>
@@ -47,9 +54,11 @@ export async function AppLayout({ children, rightSidebar }: AppLayoutProps) {
     <UnreadProvider userId={null} initial={{ notifications: 0, messages: 0 }}>
       <StoryRingProvider userId={null}>
         <StoryViewerProvider userId={null}>
-          <Shell signedIn={false} profile={null} isAdmin={false} rightSidebar={rightSidebar}>
-            {children}
-          </Shell>
+          <DataSaverProvider enabled={false}>
+            <Shell signedIn={false} profile={null} isAdmin={false} rightSidebar={rightSidebar}>
+              {children}
+            </Shell>
+          </DataSaverProvider>
         </StoryViewerProvider>
       </StoryRingProvider>
     </UnreadProvider>

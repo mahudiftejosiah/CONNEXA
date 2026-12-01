@@ -15,6 +15,7 @@ import { OnboardingModal } from "@/components/onboarding/OnboardingModal";
 import { createClient } from "@/lib/supabase/client";
 import { useActiveStories } from "@/lib/useActiveStories";
 import { refreshStoryRings } from "@/components/layout/StoryRingProvider";
+import { useDataSaver } from "@/components/layout/DataSaverProvider";
 import type { PostWithAuthor, Profile, StoryWithAuthor } from "@/lib/supabase/types";
 import type { FeaturedSlide } from "@/lib/slides";
 import { Users, Clapperboard, Newspaper, Play } from "lucide-react";
@@ -49,6 +50,8 @@ export function FeedClient({
   feedNow,
 }: FeedClientProps) {
   const [tab, setTab] = useState<"feed" | "reels">("feed");
+  // Data Saver: smaller pictures, and the feed checks for new posts less often.
+  const dataSaver = useDataSaver();
   const [posts, setPosts] = useState<PostWithAuthor[]>(initialPosts);
   const [loading, setLoading] = useState(false);
   const [feedError, setFeedError] = useState(false);
@@ -189,7 +192,9 @@ export function FeedClient({
   useEffect(() => {
     if (tab !== "feed") return;
 
-    const timer = window.setInterval(() => void pullNewPosts(), 45_000);
+    // Data Saver: the feed looks for new posts less often, so a reader on a
+    // metered connection is not asked to fetch a new page every minute.
+    const timer = window.setInterval(() => void pullNewPosts(), dataSaver ? 180_000 : 45_000);
     const onFocus = () => void pullNewPosts();
     window.addEventListener("focus", onFocus);
 
@@ -208,7 +213,7 @@ export function FeedClient({
       window.removeEventListener("focus", onFocus);
       void supabase.removeChannel(channel);
     };
-  }, [tab, pullNewPosts]);
+  }, [tab, pullNewPosts, dataSaver]);
 
   const refreshFeed = useCallback(async () => {
     try {
@@ -293,7 +298,7 @@ export function FeedClient({
           />
           {activeComments === post.id && (
             <div className="card -mt-2 rounded-t-none border-t-0">
-              <CommentSection postId={post.id} currentProfile={profile} />
+              <CommentSection postId={post.id} currentProfile={profile} postAuthorId={post.author_id} />
             </div>
           )}
           {i === Math.min(2, posts.length - 1) && (

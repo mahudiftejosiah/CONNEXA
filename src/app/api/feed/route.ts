@@ -4,6 +4,11 @@ import { signPostMedia } from "@/lib/media";
 import { attachSharedPosts } from "@/lib/shared-posts";
 import { attachFeedActivity } from "@/lib/feed-activity";
 import { selectPosts } from "@/lib/feed";
+import {
+  readDataSaver,
+  DATA_SAVER_IMAGE_WIDTH,
+  DATA_SAVER_IMAGE_QUALITY,
+} from "@/lib/data-saver";
 import type { PostWithAuthor } from "@/lib/supabase/types";
 
 export const dynamic = "force-dynamic";
@@ -156,7 +161,11 @@ export async function GET(req: NextRequest) {
     supabase,
     await signPostMedia(
       supabase,
-      await attachSharedPosts(supabase, withState)
+      await attachSharedPosts(supabase, withState),
+      // Data Saver: the pictures in the feed are asked for smaller.
+      (await readDataSaver(supabase, user.id))
+        ? { width: DATA_SAVER_IMAGE_WIDTH, quality: DATA_SAVER_IMAGE_QUALITY }
+        : {}
     ) as unknown as PostWithAuthor[]
   );
 

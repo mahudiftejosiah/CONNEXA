@@ -2,6 +2,7 @@ import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { AppLayout } from "@/components/layout/AppLayout";
 import { MessagesClient } from "./MessagesClient";
+import { purgeExpiredChatMedia } from "@/lib/purge-chat-media";
 import type { Metadata } from "next";
 
 export const metadata: Metadata = { title: "Messages" };
@@ -366,6 +367,10 @@ export default async function MessagesPage({
 
     friends.push(...(data || []));
   }
+
+  // Chat media that has passed its 24-hour deadline is cleared here as well
+  // as on the server timer, so the backlog never builds up between runs.
+  void purgeExpiredChatMedia().catch(() => {});
 
   return (
     <AppLayout>

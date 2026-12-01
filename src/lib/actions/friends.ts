@@ -2,6 +2,7 @@
 
 import { createClient } from "@/lib/supabase/server";
 import { getProStatus } from "@/lib/pro";
+import { notifyUser } from "@/lib/notify";
 import { revalidatePath } from "next/cache";
 
 // How many friends an account has. Counted from the real friendship rows, so a
@@ -37,6 +38,34 @@ export async function sendFriendRequest(receiverId: string) {
     .single();
   if (block) return { error: "Cannot send request." };
 
+  // Who is allowed to send this person a friend request.
+  const { data: target } = await supabase
+    .from("profiles")
+    .select("friend_request_permission")
+    .eq("id", receiverId)
+    .maybeSingle();
+
+  const permission = target?.friend_request_permission ?? "everyone";
+  if (permission === "friends_of_friends") {
+    // The sender has to share a friend with the person they are asking.
+    const { data: shared } = await supabase
+      .from("friendships")
+      .select("user_id")
+      .eq("friend_id", receiverId);
+    const theirFriends = (shared || []).map((f) => f.user_id);
+    if (theirFriends.length > 0) {
+      const { data: mine } = await supabase
+        .from("friendships")
+        .select("friend_id")
+        .eq("user_id", user.id);
+      const myFriends = new Set((mine || []).map((f) => f.friend_id));
+      const common = theirFriends.filter((id) => myFriends.has(id));
+      if (common.length === 0) {
+        return { error: "This person only accepts requests from friends of friends." };
+      }
+    }
+  }
+
   const pro = await getProStatus(supabase, user.id);
   const friends = await friendCount(supabase, user.id);
   if (friends >= pro.friendLimit) {
@@ -53,11 +82,18 @@ export async function sendFriendRequest(receiverId: string) {
 
   // Notify
   const { data: profile } = await supabase.from("profiles").select("display_name").eq("id", user.id).single();
-  await supabase.from("notifications").insert({
-    user_id: receiverId, actor_id: user.id, type: "friend_request",
-    entity_id: user.id, entity_type: "profile",
-    message: `${profile?.display_name || "Someone"} sent you a friend request`,
-  });
+  await notifyUser(
+    {
+      userId: receiverId,
+      actorId: user.id,
+      category: "friend_requests",
+      type: "friend_request",
+      entityId: user.id,
+      entityType: "profile",
+      message: `${profile?.display_name || "Someone"} sent you a friend request`,
+    },
+    supabase
+  );
 
   revalidatePath("/friends");
   return { success: true };
@@ -88,11 +124,18 @@ export async function acceptFriendRequest(requestId: string) {
 
   // Notify sender
   const { data: profile } = await supabase.from("profiles").select("display_name").eq("id", user.id).single();
-  await supabase.from("notifications").insert({
-    user_id: req.sender_id, actor_id: user.id, type: "friend_accepted",
-    entity_id: user.id, entity_type: "profile",
-    message: `${profile?.display_name || "Someone"} accepted your friend request`,
-  });
+  await notifyUser(
+    {
+      userId: req.sender_id,
+      actorId: user.id,
+      category: "friend_accepted",
+      type: "friend_accepted",
+      entityId: user.id,
+      entityType: "profile",
+      message: `${profile?.display_name || "Someone"} accepted your friend request`,
+    },
+    supabase
+  );
 
   revalidatePath("/friends");
   return { success: true };
@@ -152,11 +195,18 @@ export async function toggleFollow(targetId: string) {
     await supabase.from("followers").insert({ follower_id: user.id, following_id: targetId });
 
     const { data: profile } = await supabase.from("profiles").select("display_name").eq("id", user.id).single();
-    await supabase.from("notifications").insert({
-      user_id: targetId, actor_id: user.id, type: "new_follower",
-      entity_id: user.id, entity_type: "profile",
-      message: `${profile?.display_name || "Someone"} started following you`,
-    });
+    await notifyUser(
+      {
+        userId: targetId,
+        actorId: user.id,
+        category: "follows",
+        type: "new_follower",
+        entityId: user.id,
+        entityType: "profile",
+        message: `${profile?.display_name || "Someone"} started following you`,
+      },
+      supabase
+    );
 
     return { following: true };
   }
@@ -182,7 +232,13 @@ export async function toggleBlock(targetId: string) {
     await supabase.from("followers").delete()
       .or(`and(follower_id.eq.${user.id},following_id.eq.${targetId}),and(follower_id.eq.${targetId},following_id.eq.${user.id})`);
 
-    await supabase.from("user_blocks").insert({ blocker_id: user.id, blocked_id: targetId });
+    const { error: blockError } = await supabase
+      .from("user_blocks")
+      .insert({ blocker_id: user.id, blocked_id: targetId });
+
+    // A block that did not save is not a block. Say so instead of pretending.
+    if (blockError) return { error: "That person could not be blocked." };
+
     return { blocked: true };
   }
 }

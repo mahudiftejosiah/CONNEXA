@@ -2,13 +2,14 @@
 
 import { useState, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
-import { Send, MessageCircle, Search, ArrowLeft, Users, Zap, Moon, Paperclip, FileText, X, Eye, CheckCheck, Check, Trash2, Image as ImageIcon, Bot, Pin, PinOff, CornerUpLeft, Share, Pencil, Mic, Square, Sticker as StickerIcon } from "lucide-react";
+import { Send, MessageCircle, Search, ArrowLeft, Users, Zap, Moon, Paperclip, FileText, X, Eye, CheckCheck, Check, Trash2, Image as ImageIcon, Bot, Pin, PinOff, CornerUpLeft, Share, Pencil, Mic, Square, Sticker as StickerIcon, Timer } from "lucide-react";
 import type { RealtimeChannel } from "@supabase/supabase-js";
 import { Avatar } from "@/components/ui/Avatar";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { MessageSkeleton } from "@/components/ui/Skeleton";
 import { ConfirmDialog } from "@/components/ui/Modal";
 import { AccountBadge } from "@/components/ui/ProBadge";
+import { Button } from "@/components/ui/Button";
 import { ActiveUsersButton } from "@/components/layout/ActiveUsersButton";
 import { HelpThread } from "@/components/messages/HelpThread";
 import { WelcomeMessages } from "@/components/messages/WelcomeMessages";
@@ -51,6 +52,28 @@ function fileSizeLabel(bytes?: number | null) {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+/**
+ * The countdown under a chat file. The sender and the recipient see the
+ * same number, because the deadline is stored on the message.
+ */
+function expiryLabel(expiresAt: string | null | undefined, now: number) {
+  if (!expiresAt) return null;
+
+  const left = new Date(expiresAt).getTime() - now;
+  if (left <= 0) return "Expired";
+
+  const hours = Math.floor(left / 3_600_000);
+  const minutes = Math.floor((left % 3_600_000) / 60_000);
+
+  if (hours >= 24) {
+    const days = Math.floor(hours / 24);
+    return `Expires in ${days} day${days === 1 ? "" : "s"}`;
+  }
+  if (hours >= 1) return `Expires in ${hours}h ${minutes}m`;
+  const seconds = Math.floor((left % 60_000) / 1000);
+  return `Expires in ${minutes}m ${seconds}s`;
 }
 
 type PreviewSource = {
@@ -196,6 +219,21 @@ export function MessagesClient({
   const [storyPreviews, setStoryPreviews] = useState<
     Record<string, { media_url: string | null; caption: string | null; author_name: string | null }>
   >({});
+  // Migration 044 adds the second tick ("delivered" as well as "read") and the
+  // deadline for chat files. Until that paste the chat keeps the single tick
+  // it always had, and chat files never expire.
+  const [readReceipts, setReadReceipts] = useState(false);
+  const [mediaExpiry, setMediaExpiry] = useState(false);
+  // A clock that ticks, so the countdown under a chat file stays honest.
+  const [nowTick, setNowTick] = useState(() => Date.now());
+  // Which message request is being answered right now.
+  const [answering, setAnswering] = useState<string | null>(null);
+  // Whether this reader wants the other person to be told they have read a
+  // message. It is their own choice, stored on their profile.
+  const showReadReceipts = profile.show_read_receipts !== false;
+  // The realtime handler is set up once, so it reads this through a ref.
+  const readReceiptsRef = useRef(false);
+  readReceiptsRef.current = readReceipts;
 
   const typingChannelRef = useRef<RealtimeChannel | null>(null);
   const typingTimerRef = useRef<number>(0);
@@ -229,6 +267,30 @@ export function MessagesClient({
   useEffect(() => {
     setTab(initialTab);
   }, [initialTab]);
+
+  // Does the database have the two-tick columns yet? Migration 044 owns
+  // them. One probe answers it for the whole session.
+  useEffect(() => {
+    let cancelled = false;
+    void supabase
+      .from("messages")
+      .select("read_at, attachment_expires_at")
+      .limit(1)
+      .then(({ error }) => {
+        if (cancelled) return;
+        setReadReceipts(!error);
+        setMediaExpiry(!error);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [supabase]);
+
+  // The clock behind the countdown on a chat file.
+  useEffect(() => {
+    const timer = window.setInterval(() => setNowTick(Date.now()), 30_000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   function isPeerViewOnce(msg: Message) {
     return msg.view_once === true && msg.sender_id !== currentUserId;
@@ -568,6 +630,17 @@ export function MessagesClient({
 
             void signAttachments([row]);
             void loadStoryPreviews([row]);
+
+            // The message has reached this device, so it is delivered and the
+            // sender sees the second tick. The column arrives with migration
+            // 044; before that the chat keeps its single tick.
+            if (readReceiptsRef.current && row.sender_id !== currentUserId) {
+              void supabase
+                .from("messages")
+                .update({ delivered_at: new Date().toISOString() })
+                .eq("id", row.id);
+            }
+
             bottomRef.current?.scrollIntoView({ behavior: "smooth" });
           } else if (row.sender_id !== currentUserId) {
             const conv = convsRef.current.find(
@@ -801,11 +874,22 @@ export function MessagesClient({
 
     setLoadingMsgs(false);
 
-    await supabase
-      .from("messages")
-      .update({ is_read: true })
-      .eq("conversation_id", conv.id)
-      .neq("sender_id", currentUserId);
+    // Opening the chat marks the other person's messages as read. The
+    // read-receipt column arrives with migration 044; a reader who has turned
+    // read receipts off never writes it, so the sender is not told.
+    if (readReceipts && showReadReceipts) {
+      await supabase
+        .from("messages")
+        .update({ is_read: true, read_at: new Date().toISOString() })
+        .eq("conversation_id", conv.id)
+        .neq("sender_id", currentUserId);
+    } else {
+      await supabase
+        .from("messages")
+        .update({ is_read: true })
+        .eq("conversation_id", conv.id)
+        .neq("sender_id", currentUserId);
+    }
 
     window.dispatchEvent(new Event("connexa-unread-refresh"));
 
@@ -1004,6 +1088,14 @@ export function MessagesClient({
     const heldFile = file;
     const heldVoice = voiceDraft;
 
+    // Chat files are gone 24 hours after they were sent. The database sets
+    // the same deadline on the row, so the client and the server always
+    // agree on it.
+    const attachmentExpiresAt =
+      attachment && mediaExpiry
+        ? new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString()
+        : null;
+
     const payload = {
       conversation_id: active.id,
       sender_id: currentUserId,
@@ -1012,6 +1104,7 @@ export function MessagesClient({
       attachment_kind: attachment?.kind ?? null,
       attachment_name: attachment?.name ?? null,
       attachment_size: attachment?.size ?? null,
+      ...(attachmentExpiresAt ? { attachment_expires_at: attachmentExpiresAt } : {}),
       ...(asViewOnce ? { view_once: true } : {}),
       ...(quoted ? { reply_to: quoted } : {}),
     };
@@ -1032,6 +1125,7 @@ export function MessagesClient({
       attachment_kind: attachment?.kind ?? null,
       attachment_name: attachment?.name ?? null,
       attachment_size: attachment?.size ?? null,
+      attachment_expires_at: attachmentExpiresAt,
       view_once: asViewOnce,
       viewed_at: null,
       edited_at: null,
@@ -1492,20 +1586,78 @@ export function MessagesClient({
     toast.success(`Sent to ${target.person.display_name}.`);
   }
 
+  type ThreadRow = {
+    kind: "thread";
+    key: string;
+    conv: ConversationWithDetails;
+    person: Profile;
+  };
+
   type Row =
-    | {
-        kind: "thread";
-        key: string;
-        conv: ConversationWithDetails;
-        person: Profile;
-      }
+    | ThreadRow
     | {
         kind: "friend";
         key: string;
         friend: FriendLite;
       };
 
+  // A message request is a conversation that is still waiting to be accepted.
+  // The person who wrote first sees the chat as an ordinary one; the other
+  // side sees it here, and can accept it or turn it down.
+  const requestRows: ThreadRow[] = [...conversations]
+    .filter(
+      (conv) =>
+        conv.request_state === "pending" &&
+        conv.request_from !== currentUserId
+    )
+    .sort((a, b) => recencyKey(b) - recencyKey(a))
+    .map((conv) => {
+      const person = getOtherParticipant(conv);
+
+      return person
+        ? ({ kind: "thread", key: conv.id, conv, person } as ThreadRow)
+        : null;
+    })
+    .filter((r): r is ThreadRow => r !== null);
+
+  const requestIds = new Set(requestRows.map((r) => r.key));
+
+  async function respondToRequest(convId: string, accept: boolean) {
+    setAnswering(convId);
+
+    const { error } = await supabase.rpc("respond_to_message_request", {
+      p_conversation: convId,
+      p_accept: accept,
+    });
+
+    setAnswering(null);
+
+    if (error) {
+      toast.error(
+        error.code === "PGRST202" || /could not find the function/i.test(error.message)
+          ? "Message requests need a one-time database update (migration 044) before CONNEXA can store them."
+          : "That request could not be answered. " + error.message
+      );
+      return;
+    }
+
+    if (accept) {
+      setConversations((p) =>
+        p.map((c) =>
+          c.id === convId ? { ...c, request_state: "accepted" } : c
+        )
+      );
+      toast.success("Accepted. The chat is in your inbox now.");
+    } else {
+      setConversations((p) => p.filter((c) => c.id !== convId));
+      toast.success("Request declined.");
+    }
+
+    window.dispatchEvent(new Event("connexa-unread-refresh"));
+  }
+
   const threadRows: Row[] = [...conversations]
+    .filter((conv) => !requestIds.has(conv.id))
     .sort((a, b) => recencyKey(b) - recencyKey(a))
     .map((conv) => {
       const person = getOtherParticipant(conv);
@@ -1722,6 +1874,51 @@ export function MessagesClient({
               </p>
             </div>
           </button>
+
+          {requestRows.length > 0 && (
+            <div className="border-b" style={{ borderColor: "var(--border)" }}>
+              <p className="px-4 pt-3 pb-1 text-[11px] font-semibold uppercase tracking-wide text-[var(--text-secondary)]">
+                Message requests
+              </p>
+              {requestRows.map((row) => (
+                <div key={row.key} className="px-4 py-3 flex items-center gap-3">
+                  <Avatar
+                    src={row.person.avatar_url}
+                    name={row.person.display_name}
+                    size={48}
+                    userId={row.person.id}
+                    username={row.person.username}
+                  />
+                  <div className="flex-1 min-w-0">
+                    <p className="font-semibold text-sm truncate text-[var(--text-primary)]">
+                      {row.person.display_name}
+                    </p>
+                    <p className="text-xs text-[var(--text-secondary)] truncate">
+                      {row.conv.last_message?.content ||
+                        "Wants to start a conversation"}
+                    </p>
+                  </div>
+                  <div className="flex gap-2 flex-shrink-0">
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      loading={answering === row.key}
+                      onClick={() => void respondToRequest(row.key, false)}
+                    >
+                      Decline
+                    </Button>
+                    <Button
+                      size="sm"
+                      loading={answering === row.key}
+                      onClick={() => void respondToRequest(row.key, true)}
+                    >
+                      Accept
+                    </Button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
 
           {conversations.length === 0 && (
             <div
@@ -2375,6 +2572,21 @@ export function MessagesClient({
 
                               {attachment}
 
+                              {/* The countdown on a chat file. The same
+                                  number is shown to both people. */}
+                              {msg.attachment_expires_at && !msg.view_once && (
+                                <p
+                                  className={`flex items-center gap-1.5 px-4 pt-1.5 text-[11px] ${
+                                    isMe ? "text-white/70" : "text-[var(--text-secondary)]"
+                                  }`}
+                                >
+                                  <Timer className="w-3 h-3 flex-shrink-0" />
+                                  {msg.attachment_url
+                                    ? expiryLabel(msg.attachment_expires_at, nowTick)
+                                    : "Media expired"}
+                                </p>
+                              )}
+
                               {msg.view_once && isMe && (
                                 <p className="flex items-center gap-1.5 px-4 pt-1.5 text-[11px] text-white/70">
                                   <Eye className="w-3.5 h-3.5 flex-shrink-0" />
@@ -2452,6 +2664,26 @@ export function MessagesClient({
                                 {isMe &&
                                   (isPending ? (
                                     <span className="opacity-80">Sending…</span>
+                                  ) : readReceipts ? (
+                                    // Two ticks once the database has the
+                                    // receipt columns: grey means delivered,
+                                    // blue means read.
+                                    msg.read_at ? (
+                                      <CheckCheck
+                                        className="w-3.5 h-3.5 text-sky-300 flex-shrink-0"
+                                        aria-label="Read"
+                                      />
+                                    ) : msg.delivered_at ? (
+                                      <CheckCheck
+                                        className="w-3.5 h-3.5 opacity-80 flex-shrink-0"
+                                        aria-label="Delivered"
+                                      />
+                                    ) : (
+                                      <Check
+                                        className="w-3.5 h-3.5 opacity-80 flex-shrink-0"
+                                        aria-label="Sent"
+                                      />
+                                    )
                                   ) : msg.is_read ? (
                                     <CheckCheck
                                       className="w-3.5 h-3.5 text-sky-300 flex-shrink-0"

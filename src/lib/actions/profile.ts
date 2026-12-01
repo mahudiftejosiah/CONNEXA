@@ -165,6 +165,21 @@ export async function updatePreferences(formData: FormData) {
   if (formData.has("notify_follows")) patch.notify_follows = bool("notify_follows");
   if (formData.has("notify_pages")) patch.notify_pages = bool("notify_pages");
 
+  // Migration 044 adds the finer-grained notification categories.
+  if (formData.has("notify_likes")) patch.notify_likes = bool("notify_likes");
+  if (formData.has("notify_mentions")) patch.notify_mentions = bool("notify_mentions");
+  if (formData.has("notify_tags")) patch.notify_tags = bool("notify_tags");
+  if (formData.has("notify_marketplace")) patch.notify_marketplace = bool("notify_marketplace");
+  if (formData.has("notify_security")) patch.notify_security = bool("notify_security");
+  if (formData.has("notify_message_requests")) patch.notify_message_requests = bool("notify_message_requests");
+  if (formData.has("data_saver")) patch.data_saver = bool("data_saver");
+  if (formData.has("who_can_notify")) {
+    const value = String(formData.get("who_can_notify"));
+    if (value === "everyone" || value === "friends" || value === "following" || value === "nobody") {
+      patch.who_can_notify = value;
+    }
+  }
+
   if (formData.has("theme")) {
     const theme = String(formData.get("theme"));
     if (theme === "light" || theme === "dark" || theme === "system") patch.theme = theme;
@@ -209,19 +224,42 @@ export async function updatePreferences(formData: FormData) {
     "language",
     "region",
   ];
+
+  // Migration 044 adds the finer-grained categories and Data Saver.
+  const NEW_COLUMNS_044 = [
+    "notify_likes",
+    "notify_mentions",
+    "notify_tags",
+    "notify_marketplace",
+    "notify_security",
+    "notify_message_requests",
+    "who_can_notify",
+    "data_saver",
+  ];
+
   const { error: probe } = await supabase
     .from("user_preferences")
     .select("notify_push, reduce_motion")
     .eq("user_id", user.id)
     .limit(1);
 
+  const { error: probe044 } = await supabase
+    .from("user_preferences")
+    .select("notify_likes, data_saver")
+    .eq("user_id", user.id)
+    .limit(1);
+
   const missing = probe ? NEW_COLUMNS.filter((c) => c in patch) : [];
-  if (missing.length > 0) for (const c of missing) delete patch[c];
+  const missing044 = probe044 ? NEW_COLUMNS_044.filter((c) => c in patch) : [];
+  for (const c of missing) delete patch[c];
+  for (const c of missing044) delete patch[c];
 
   if (Object.keys(patch).length === 0) {
     return {
       error:
-        "Those settings need a one-time database update (migration 043) before CONNEXA can store them.",
+        "Those settings need a one-time database update (migration 043" +
+        (missing044.length > 0 ? " and 044" : "") +
+        ") before CONNEXA can store them.",
     };
   }
 
@@ -232,13 +270,20 @@ export async function updatePreferences(formData: FormData) {
   if (error) return { error: error.message };
 
   revalidatePath("/settings");
-  return missing.length > 0
-    ? {
-        success: true,
-        warning:
-          "Your other settings were saved. Some of these need a one-time database update (migration 043) before CONNEXA can store them.",
-      }
-    : { success: true };
+  if (missing.length > 0 || missing044.length > 0) {
+    const need = [
+      missing.length > 0 ? "043" : null,
+      missing044.length > 0 ? "044" : null,
+    ].filter(Boolean).join(" and ");
+    return {
+      success: true,
+      warning:
+        "Your other settings were saved. Some of these need a one-time database update (migration " +
+        need +
+        ") before CONNEXA can store them.",
+    };
+  }
+  return { success: true };
 }
 
 /**
@@ -253,6 +298,7 @@ export async function updatePrivacySettings(formData: FormData) {
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) return { error: "Unauthorized" };
 
+  // The columns that arrive with migration 043.
   const allowed: Record<string, string[]> = {
     who_can_message: ["everyone", "friends", "only_me"],
     who_can_follow: ["everyone", "friends", "nobody"],
@@ -262,11 +308,31 @@ export async function updatePrivacySettings(formData: FormData) {
     profile_visibility: ["public", "friends", "private"],
   };
 
-  const patch: Record<string, string> = {};
+  // Migration 044 adds the interaction controls and the three visibility
+  // switches. They are kept apart from the 043 columns so that one missing
+  // paste cannot silently swallow the other set.
+  const allowed044: Record<string, string[]> = {
+    tagging_permission: ["everyone", "friends", "nobody"],
+    mention_permission: ["everyone", "friends", "nobody"],
+    friend_request_permission: ["everyone", "friends_of_friends"],
+    call_permission: ["everyone", "friends", "following", "nobody"],
+  };
+  const switches044 = ["show_online", "show_last_seen", "show_read_receipts"];
+
+  const patch: Record<string, string | boolean> = {};
   for (const [key, values] of Object.entries(allowed)) {
     if (!formData.has(key)) continue;
     const value = String(formData.get(key));
     if (values.includes(value)) patch[key] = value;
+  }
+  for (const [key, values] of Object.entries(allowed044)) {
+    if (!formData.has(key)) continue;
+    const value = String(formData.get(key));
+    if (values.includes(value)) patch[key] = value;
+  }
+  for (const key of switches044) {
+    if (!formData.has(key)) continue;
+    patch[key] = formData.get(key) === "true";
   }
 
   if (Object.keys(patch).length === 0) return { success: true };
@@ -277,14 +343,47 @@ export async function updatePrivacySettings(formData: FormData) {
     .eq("id", user.id)
     .limit(1);
 
-  if (probe) {
-    return { error: "Your privacy settings need a one-time database update (migration 043) before CONNEXA can store them." };
+  const { error: probe044 } = await supabase
+    .from("profiles")
+    .select("show_online, tagging_permission")
+    .eq("id", user.id)
+    .limit(1);
+
+  const keys043 = Object.keys(allowed);
+  const keys044 = [...Object.keys(allowed044), ...switches044];
+
+  const missing = probe ? keys043.filter((k) => k in patch) : [];
+  const missing044 = probe044 ? keys044.filter((k) => k in patch) : [];
+  for (const k of missing) delete patch[k];
+  for (const k of missing044) delete patch[k];
+
+  if (Object.keys(patch).length === 0) {
+    const need = [
+      missing.length > 0 ? "043" : null,
+      missing044.length > 0 ? "044" : null,
+    ].filter(Boolean).join(" and ");
+    return {
+      error: `Your privacy settings need a one-time database update (migration ${need}) before CONNEXA can store them.`,
+    };
   }
 
   const { error } = await supabase.from("profiles").update(patch).eq("id", user.id);
   if (error) return { error: error.message };
 
   revalidatePath("/settings");
+  if (missing.length > 0 || missing044.length > 0) {
+    const need = [
+      missing.length > 0 ? "043" : null,
+      missing044.length > 0 ? "044" : null,
+    ].filter(Boolean).join(" and ");
+    return {
+      success: true,
+      warning:
+        "Your other privacy settings were saved. Some need a one-time database update (migration " +
+        need +
+        ") before CONNEXA can store them.",
+    };
+  }
   return { success: true };
 }
 
@@ -367,4 +466,116 @@ export async function requestAccountDeletion() {
 
   // Client should call signOut() after receiving success
   return { success: true };
+}
+
+/**
+ * Closes the account for a while, without losing anything.
+ *
+ * The profile keeps its posts, but the account is marked as closed so the
+ * site stops showing it as an active member. Migration 044 owns the two
+ * columns; before that paste there is nowhere to put the flag, so the
+ * reader is told plainly instead of being shown a silent failure.
+ */
+export async function deactivateAccount(note?: string) {
+  const supabase = await createClient();
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) return { error: "Unauthorized" };
+
+  const { error: probe } = await supabase
+    .from("profiles")
+    .select("deactivated_at")
+    .eq("id", user.id)
+    .limit(1);
+
+  if (probe) {
+    return { error: "Closing your account needs a one-time database update (migration 044) before CONNEXA can store it." };
+  }
+
+  const clean = (note ?? "").trim().slice(0, 500);
+  const { error } = await supabase
+    .from("profiles")
+    .update({ deactivated_at: new Date().toISOString(), deactivation_note: clean || null })
+    .eq("id", user.id);
+
+  if (error) return { error: error.message };
+
+  revalidatePath("/settings");
+  revalidatePath("/feed");
+  return { success: true };
+}
+
+/**
+ * Opens the account again. Nothing was deleted, so this only clears the flag.
+ */
+export async function reactivateAccount() {
+  const supabase = await createClient();
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) return { error: "Unauthorized" };
+
+  const { error: probe } = await supabase
+    .from("profiles")
+    .select("deactivated_at")
+    .eq("id", user.id)
+    .limit(1);
+
+  if (probe) {
+    return { error: "Reopening your account needs a one-time database update (migration 044) before CONNEXA can store it." };
+  }
+
+  const { error } = await supabase
+    .from("profiles")
+    .update({ deactivated_at: null, deactivation_note: null })
+    .eq("id", user.id);
+
+  if (error) return { error: error.message };
+
+  revalidatePath("/settings");
+  return { success: true };
+}
+
+/**
+ * Asks for the account to be removed for good.
+ *
+ * The request is recorded on the profile with the day the account is due to
+ * be removed, and the moderation log gets a row so an administrator can act
+ * on it. Nothing is deleted here: the request is a request, and the owner
+ * still has to run the removal.
+ */
+export async function requestPermanentDeletion() {
+  const supabase = await createClient();
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) return { error: "Unauthorized" };
+
+  const { error: probe } = await supabase
+    .from("profiles")
+    .select("deletion_requested_at")
+    .eq("id", user.id)
+    .limit(1);
+
+  if (probe) {
+    return { error: "Permanent deletion needs a one-time database update (migration 044) before CONNEXA can record the request." };
+  }
+
+  const now = new Date();
+  const scheduled = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000);
+
+  const { error } = await supabase
+    .from("profiles")
+    .update({
+      deletion_requested_at: now.toISOString(),
+      deletion_scheduled_for: scheduled.toISOString(),
+    })
+    .eq("id", user.id);
+
+  if (error) return { error: error.message };
+
+  await supabase.from("moderation_actions").insert({
+    admin_id: user.id,
+    target_user_id: user.id,
+    action: "deletion_requested",
+    reason: "User asked for the account to be removed permanently",
+  });
+
+  revalidatePath("/settings");
+  return { success: true, scheduledFor: scheduled.toISOString() };
 }

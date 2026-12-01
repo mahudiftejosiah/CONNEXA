@@ -3,7 +3,7 @@ import type { MiniProfile, PostWithAuthor } from "@/lib/supabase/types";
 // Works with both the server and browser Supabase clients.
 type Queryable = { from: (table: string) => any };
 
-const MINIMAL_PROFILE = "id, username, display_name, avatar_url, is_verified";
+const MINIMAL_PROFILE = "id, username, display_name, avatar_url, is_verified, gender";
 
 export async function attachFeedActivity(
   supabase: Queryable,
@@ -42,7 +42,9 @@ export async function attachFeedActivity(
     bd[r.type] = (bd[r.type] ?? 0) + 1;
     breakdownByPost.set(r.post_id, bd);
     const faces = facesByPost.get(r.post_id) ?? [];
-    if (faces.length < 9) faces.push(r.user as MiniProfile);
+    // The whole list, not nine names: clicking the count has to open every
+    // person who liked it.
+    if (faces.length < 100) faces.push(r.user as MiniProfile);
     facesByPost.set(r.post_id, faces);
   }
 
