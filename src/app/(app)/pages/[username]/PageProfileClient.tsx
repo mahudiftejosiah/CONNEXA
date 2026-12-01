@@ -301,6 +301,7 @@ export function PageProfileClient({
                 <Avatar
                   src={f.profile.avatar_url}
                   name={f.profile.display_name}
+                  gender={f.profile.gender}
                   size={44}
                   username={f.profile.username}
                   userId={f.profile.id}

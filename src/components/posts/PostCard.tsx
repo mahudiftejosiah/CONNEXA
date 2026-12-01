@@ -9,6 +9,7 @@ import {
 } from "lucide-react";
 import { Avatar } from "@/components/ui/Avatar";
 import { useDataSaver } from "@/components/layout/DataSaverProvider";
+import { MediaViewer, type ViewerMedia } from "@/components/ui/MediaViewer";
 import { PageLogo } from "@/components/pages/PageLogo";
 import { AccountBadge } from "@/components/ui/ProBadge";
 import { Modal, ConfirmDialog } from "@/components/ui/Modal";
@@ -107,6 +108,8 @@ export function PostCard({ post, currentUserId, commentsExpanded = false, onEdit
   const [commentsOpen, setCommentsOpen] = useState(false);
   const [reactionsOpen, setReactionsOpen] = useState(false);
   const [commentsProfile, setCommentsProfile] = useState<Profile | null>(null);
+  // The picture or video opened full screen.
+  const [viewer, setViewer] = useState<ViewerMedia | null>(null);
 
   const isOwner = currentUserId === post.author_id;
   const totalReactions = Object.values(breakdown).reduce((a, b) => a + b, 0);
@@ -229,7 +232,7 @@ export function PostCard({ post, currentUserId, commentsExpanded = false, onEdit
               <PageLogo src={post.page.avatar_url} name={post.page.name} size={44} />
             </Link>
           ) : (
-            <Avatar src={post.author.avatar_url} name={post.author.display_name} size={44} userId={post.author.id} username={post.author.username} />
+            <Avatar src={post.author.avatar_url} name={post.author.display_name} gender={post.author.gender} size={44} userId={post.author.id} username={post.author.username} />
           )}
           <div className="min-w-0">
             {post.page ? (
@@ -333,7 +336,7 @@ export function PostCard({ post, currentUserId, commentsExpanded = false, onEdit
       {post.is_shared && post.shared_post?.author && (
         <div className="mx-4 mb-3 border border-[var(--border)] rounded-xl p-3 bg-[var(--bg)]">
           <div className="flex items-center gap-2 mb-2">
-            <Avatar src={post.shared_post.author.avatar_url} name={post.shared_post.author.display_name} size={28} userId={post.shared_post.author.id} username={post.shared_post.author.username} />
+            <Avatar src={post.shared_post.author.avatar_url} name={post.shared_post.author.display_name} gender={post.shared_post.author.gender} size={28} userId={post.shared_post.author.id} username={post.shared_post.author.username} />
             <Link href={`/profile/${post.shared_post.author.username}`} className="text-sm font-semibold hover:underline flex items-center gap-1.5 min-w-0">
               <span className="truncate">{post.shared_post.author.display_name}</span>
               <AccountBadge account={post.shared_post.author} />
@@ -349,8 +352,15 @@ export function PostCard({ post, currentUserId, commentsExpanded = false, onEdit
           {post.media.slice(0, 4).map((m, i) => (
             <div key={m.id} className="relative aspect-square overflow-hidden bg-[var(--border)]">
               {m.type === "image" ? (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img src={m.url} alt="Post media" className="w-full h-full object-cover" loading="lazy" />
+                <button
+                  type="button"
+                  onClick={() => setViewer({ url: m.url, kind: "image", name: null })}
+                  className="block w-full h-full"
+                  aria-label="Open this picture"
+                >
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={m.url} alt="Post media" className="w-full h-full object-cover" loading="lazy" />
+                </button>
               ) : m.type === "audio" ? (
                 <div className="w-full h-full flex flex-col items-center justify-center gap-4 p-4 bg-[var(--bg)]">
                   <div className="story-ring">
@@ -362,7 +372,14 @@ export function PostCard({ post, currentUserId, commentsExpanded = false, onEdit
                   <audio src={m.url} controls className="w-full max-w-xs" />
                 </div>
               ) : (
-                <video src={m.url} controls preload={dataSaver ? "none" : "metadata"} className="w-full h-full object-cover" />
+                <button
+                  type="button"
+                  onClick={() => setViewer({ url: m.url, kind: "video", name: null })}
+                  className="block w-full h-full"
+                  aria-label="Open this video"
+                >
+                  <video src={m.url} controls preload={dataSaver ? "none" : "metadata"} className="w-full h-full object-cover" />
+                </button>
               )}
               {i === 3 && post.media.length > 4 && (
                 <div className="absolute inset-0 bg-black/50 flex items-center justify-center">
@@ -486,7 +503,7 @@ export function PostCard({ post, currentUserId, commentsExpanded = false, onEdit
         <div className="px-4 pb-3 space-y-2">
           {previewComments.map((c) => (
             <div key={c.id} className="flex gap-2 items-start">
-              <Avatar src={c.author.avatar_url} name={c.author.display_name} size={32} userId={c.author.id} username={c.author.username} />
+              <Avatar src={c.author.avatar_url} name={c.author.display_name} gender={c.author.gender} size={32} userId={c.author.id} username={c.author.username} />
               <div className="min-w-0">
                 <div className="bg-[var(--border)] rounded-2xl px-3 py-2 inline-block max-w-full">
                   <Link href={`/profile/${c.author.username}`} className="text-xs font-semibold text-[var(--text-primary)] hover:underline flex items-center gap-1.5">
@@ -526,6 +543,9 @@ export function PostCard({ post, currentUserId, commentsExpanded = false, onEdit
         total={totalReactions}
         postAuthor={post.author?.display_name}
       />
+
+      {/* The picture or video, opened full screen */}
+      <MediaViewer media={viewer} onClose={() => setViewer(null)} />
 
       {/* Share modal */}
       <Modal open={shareOpen} onClose={() => setShareOpen(false)} title="Share this post" size="md">

@@ -96,7 +96,7 @@ export function GroupDetailClient({ group, membership: initMembership, posts, me
           {members.length > 0 && (
             <div className="flex items-center gap-1 mt-3">
               {members.slice(0, 5).map((m) => (
-                <Avatar key={m.user_id} src={m.profile.avatar_url} name={m.profile.display_name} size={28} className="-ml-1 first:ml-0 border-2 border-[var(--bg-card)]" userId={m.profile.id} username={m.profile.username} />
+                <Avatar key={m.user_id} src={m.profile.avatar_url} name={m.profile.display_name} gender={m.profile.gender} size={28} className="-ml-1 first:ml-0 border-2 border-[var(--bg-card)]" userId={m.profile.id} username={m.profile.username} />
               ))}
               {group.member_count > 5 && (
                 <span className="text-xs text-[var(--text-secondary)] ml-2">+{group.member_count - 5} more</span>

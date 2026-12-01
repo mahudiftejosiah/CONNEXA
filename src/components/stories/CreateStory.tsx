@@ -5,6 +5,7 @@ import { X, Upload, Camera, Image as ImageIcon, Type, Loader2, Check } from "luc
 import { createClient } from "@/lib/supabase/client";
 import { refreshStoryRings } from "@/components/layout/StoryRingProvider";
 import { signStoryMedia } from "@/lib/media";
+import { prepareMediaFile } from "@/lib/media-upload";
 import type { StoryWithAuthor } from "@/lib/supabase/types";
 import { MAX_STORY_SIZE, bytesToMB, isValidImageType, isValidVideoType } from "@/lib/utils";
 import toast from "react-hot-toast";
@@ -80,7 +81,7 @@ export function CreateStory({ open, onClose, currentUserId, onPublished }: Creat
     };
   }, [open, onClose, uploading]);
 
-  function pickFile(f: File | undefined | null) {
+  async function pickFile(f: File | undefined | null) {
     if (!f) return;
     if (!isValidImageType(f.type) && !isValidVideoType(f.type)) {
       toast.error("Stories can be a photo or a video.");
@@ -90,13 +91,28 @@ export function CreateStory({ open, onClose, currentUserId, onPublished }: Creat
       toast.error(`That file is ${bytesToMB(f.size)}. Stories can be up to ${bytesToMB(MAX_STORY_SIZE)}.`);
       return;
     }
+
+    // A big picture is made smaller before it is uploaded, the same way it
+    // is in the feed.
+    const prepared = await prepareMediaFile(f);
+    const file = prepared.file;
+
+    if (file.size > MAX_STORY_SIZE) {
+      toast.error(`That file is ${bytesToMB(file.size)}. Stories can be up to ${bytesToMB(MAX_STORY_SIZE)}.`);
+      return;
+    }
+
     if (preview) URL.revokeObjectURL(preview);
-    setFile(f);
-    setPreview(URL.createObjectURL(f));
+    setFile(file);
+    setPreview(URL.createObjectURL(file));
+
+    if (prepared.compressed) {
+      toast.success(prepared.note ?? "Picture made smaller.");
+    }
   }
 
   function handleFileSelect(e: React.ChangeEvent<HTMLInputElement>) {
-    pickFile(e.target.files?.[0]);
+    void pickFile(e.target.files?.[0]);
     e.target.value = "";
   }
 
@@ -274,7 +290,7 @@ export function CreateStory({ open, onClose, currentUserId, onPublished }: Creat
             onDragOver={(e) => e.preventDefault()}
             onDrop={(e) => {
               e.preventDefault();
-              pickFile(e.dataTransfer.files?.[0]);
+              void pickFile(e.dataTransfer.files?.[0]);
             }}
           >
             <span className="w-16 h-16 rounded-full flex items-center justify-center" style={{ background: "rgba(255,255,255,0.1)" }}>

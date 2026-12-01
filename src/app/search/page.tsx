@@ -71,7 +71,7 @@ export default async function SearchPage({ searchParams }: Props) {
                 <div className="space-y-2">
                   {profiles.map((p) => (
                     <div key={p.id} className="card p-3 flex items-center gap-3 hover:shadow-md transition-shadow">
-                      <Avatar src={p.avatar_url} name={p.display_name} size={44} userId={p.id} username={p.username} />
+                      <Avatar src={p.avatar_url} name={p.display_name} gender={p.gender} size={44} userId={p.id} username={p.username} />
                       <Link href={`/profile/${p.username}`} className="min-w-0 flex-1">
                         <p className="font-semibold text-[var(--text-primary)] truncate">{p.display_name}<AccountBadge account={p} /></p>
                         <p className="text-xs text-[var(--text-secondary)]">@{p.username}</p>
@@ -109,7 +109,7 @@ export default async function SearchPage({ searchParams }: Props) {
                   {posts.map((p) => (
                     <div key={p.id} className="card p-4">
                       <div className="flex items-center gap-2 mb-2">
-                        <Avatar src={p.author.avatar_url} name={p.author.display_name} size={32} userId={p.author.id} username={p.author.username} />
+                        <Avatar src={p.author.avatar_url} name={p.author.display_name} gender={p.author.gender} size={32} userId={p.author.id} username={p.author.username} />
                         <Link href={`/profile/${p.author.username}`} className="text-sm font-semibold hover:underline">{p.author.display_name}<AccountBadge account={p.author} /></Link>
                       </div>
                       <p className="text-sm text-[var(--text-secondary)] line-clamp-3">{p.content}</p>

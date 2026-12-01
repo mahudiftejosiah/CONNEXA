@@ -27,7 +27,7 @@ export default async function GamesPage() {
     const ids = (rows || []).map((r) => r.friend_id);
     for (let i = 0; i < ids.length; i += 100) {
       const { data } = await supabase.from("profiles")
-        .select("id, username, display_name, avatar_url, last_seen")
+        .select("id, username, display_name, avatar_url, last_seen, gender")
         .in("id", ids.slice(i, i + 100));
       friends.push(...(data || []));
     }

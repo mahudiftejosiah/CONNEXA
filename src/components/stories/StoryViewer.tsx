@@ -169,7 +169,7 @@ export function StoryViewer({ stories, currentUserId, startAuthorId, onClose, on
   async function applyReactionRow(row: StoryReaction) {
     const { data: profile } = await supabase
       .from("profiles")
-      .select("id, username, display_name, avatar_url")
+      .select("id, username, display_name, avatar_url, gender")
       .eq("id", row.user_id)
       .maybeSingle();
 
@@ -206,7 +206,7 @@ export function StoryViewer({ stories, currentUserId, startAuthorId, onClose, on
 
       const { data: profiles } = await supabase
         .from("profiles")
-        .select("id, username, display_name, avatar_url")
+        .select("id, username, display_name, avatar_url, gender")
         .in("id", userIds.length ? userIds : ["00000000-0000-0000-0000-000000000000"]);
 
       const byId = new Map((profiles || []).map((p: any) => [p.id, p]));
@@ -430,7 +430,7 @@ export function StoryViewer({ stories, currentUserId, startAuthorId, onClose, on
       {/* Author header */}
       <div className="absolute top-4 left-3 right-3 z-30 flex items-center gap-3">
         <Link href={`/profile/${story.author.username}`} onClick={() => setIndex(null)}>
-          <Avatar src={story.author.avatar_url} name={story.author.display_name} size={36} userId={story.author.id} />
+          <Avatar src={story.author.avatar_url} name={story.author.display_name} gender={story.author.gender} size={36} userId={story.author.id} />
         </Link>
         <div className="min-w-0">
           <p className="text-white font-semibold text-sm truncate">
@@ -677,7 +677,7 @@ export function StoryViewer({ stories, currentUserId, startAuthorId, onClose, on
           <div className="max-h-[50vh] overflow-y-auto divide-y" style={{ borderColor: "var(--border)" }}>
             {viewers.map((v) => (
               <div key={`${v.viewer_id}-${v.created_at}`} className="flex items-center gap-3 py-2.5">
-                <Avatar src={v.profile?.avatar_url} name={v.profile?.display_name || "User"} size={40} userId={v.viewer_id} />
+                <Avatar src={v.profile?.avatar_url} name={v.profile?.display_name || "User"} gender={v.profile?.gender ?? null} size={40} userId={v.viewer_id} />
                 <div className="flex-1 min-w-0">
                   <p className="font-semibold text-sm truncate" style={{ color: "var(--text-primary)" }}>
                     {v.profile?.display_name || "User"}

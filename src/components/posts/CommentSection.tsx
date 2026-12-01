@@ -93,7 +93,7 @@ export function CommentSection({ postId, currentProfile, postAuthorId }: Comment
       {/* Input */}
       {currentProfile && (
         <form onSubmit={handleSubmit} className="flex gap-2 items-center">
-          <Avatar src={currentProfile.avatar_url} name={currentProfile.display_name} size={32} userId={currentProfile.id} />
+          <Avatar src={currentProfile.avatar_url} name={currentProfile.display_name} gender={currentProfile.gender} size={32} userId={currentProfile.id} />
           <div className="flex-1 relative">
             <input
               type="text"
@@ -127,7 +127,7 @@ export function CommentSection({ postId, currentProfile, postAuthorId }: Comment
         <div className="space-y-3">
           {comments.map((c) => (
             <div key={c.id} className="flex gap-2">
-              <Avatar src={c.author.avatar_url} name={c.author.display_name} size={32} userId={c.author.id} username={c.author.username} />
+              <Avatar src={c.author.avatar_url} name={c.author.display_name} gender={c.author.gender} size={32} userId={c.author.id} username={c.author.username} />
               <div className="flex-1">
                 <div
                   className="rounded-xl px-3 py-2"

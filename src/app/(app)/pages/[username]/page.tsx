@@ -43,7 +43,7 @@ export default async function PageProfilePage({ params }: Props) {
       : Promise.resolve({ data: null }),
     supabase
       .from("page_followers")
-      .select("user_id, created_at, profile:profiles(id, username, display_name, avatar_url)")
+      .select("user_id, created_at, profile:profiles(id, username, display_name, avatar_url, gender)")
       .eq("page_id", page.id)
       .order("created_at", { ascending: false })
       .limit(100),

@@ -739,6 +739,76 @@ CREATE POLICY "posts_select" ON public.posts FOR SELECT USING (
   )
 );
 
+-- ---------------------------------------------------------------------------
+-- 10. The friend list carries the gender, so a person without a picture gets
+-- the same default face everywhere on the site.
+-- ---------------------------------------------------------------------------
+-- A function's return type cannot be changed in place, so the old one is
+-- dropped and rebuilt with the extra column. Nothing is lost: the function
+-- only ever read from the tables.
+DROP FUNCTION IF EXISTS public.profile_friend_ids(uuid, integer, integer);
+
+CREATE OR REPLACE FUNCTION public.profile_friend_ids(
+  p_profile_id uuid,
+  p_limit integer DEFAULT 200,
+  p_offset integer DEFAULT 0
+) RETURNS TABLE (
+  id uuid,
+  username text,
+  display_name text,
+  avatar_url text,
+  is_verified boolean,
+  pro_expires_at timestamptz,
+  last_seen timestamptz,
+  gender text
+)
+LANGUAGE sql STABLE SECURITY DEFINER
+SET search_path = public
+AS $$
+  SELECT
+    p.id,
+    p.username,
+    p.display_name,
+    p.avatar_url,
+    p.is_verified,
+    p.pro_expires_at,
+    p.last_seen,
+    p.gender
+  FROM public.friendships f
+  JOIN public.profiles p
+    ON p.id = CASE
+      WHEN f.user_id = p_profile_id THEN f.friend_id
+      ELSE f.user_id
+    END
+  WHERE (f.user_id = p_profile_id OR f.friend_id = p_profile_id)
+    AND p.id <> p_profile_id
+    AND (
+      p_profile_id = auth.uid()
+      OR EXISTS (
+        SELECT 1
+        FROM public.profiles t
+        WHERE t.id = p_profile_id
+          AND (
+            t.profile_visibility = 'public'
+            OR EXISTS (
+              SELECT 1
+              FROM public.friendships vf
+              WHERE (vf.user_id = auth.uid() AND vf.friend_id = p_profile_id)
+                 OR (vf.user_id = p_profile_id AND vf.friend_id = auth.uid())
+            )
+          )
+      )
+    )
+  ORDER BY p.display_name
+  LIMIT GREATEST(LEAST(COALESCE(p_limit, 200), 200), 1)
+  OFFSET GREATEST(COALESCE(p_offset, 0), 0);
+$$;
+
+REVOKE ALL ON FUNCTION public.profile_friend_ids(uuid, integer, integer)
+FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.profile_friend_ids(uuid, integer, integer)
+TO authenticated;
+
 COMMIT;
 
 NOTIFY pgrst, 'reload schema';

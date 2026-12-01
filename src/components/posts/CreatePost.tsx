@@ -5,6 +5,7 @@ import { ImageIcon, Video, Globe, Users, Lock, X, Mic, Square } from "lucide-rea
 import { Avatar } from "@/components/ui/Avatar";
 import { Button } from "@/components/ui/Button";
 import { createPost } from "@/lib/actions/posts";
+import { prepareMediaFile } from "@/lib/media-upload";
 import type { Profile, PostVisibility } from "@/lib/supabase/types";
 import toast from "react-hot-toast";
 import { cn } from "@/lib/utils";
@@ -65,13 +66,30 @@ export function CreatePost({ profile, onCreated, groupId }: CreatePostProps) {
     timerRef.current = setInterval(() => setRecSeconds((s) => s + 1), 1000);
   }
 
-  function handleFiles(files: FileList | null) {
+  async function handleFiles(files: FileList | null) {
     if (!files) return;
-    const next = Array.from(files).slice(0, 4 - previews.length).map((f) => ({
-      file: f,
-      url: URL.createObjectURL(f),
-      type: (f.type.startsWith("video/") ? "video" : "image") as "image" | "video",
-    }));
+
+    const picked = Array.from(files).slice(0, 4 - previews.length);
+    if (picked.length === 0) return;
+
+    const next: typeof previews = [];
+
+    for (const f of picked) {
+      // A big phone photo is made smaller before it is sent, so the post
+      // loads quickly for everybody and the file is not stored twice over.
+      const prepared = await prepareMediaFile(f);
+
+      next.push({
+        file: prepared.file,
+        url: URL.createObjectURL(prepared.file),
+        type: (prepared.file.type.startsWith("video/") ? "video" : "image") as "image" | "video",
+      });
+
+      if (prepared.compressed) {
+        toast.success(prepared.note ?? "Picture made smaller.");
+      }
+    }
+
     setPreviews((p) => [...p, ...next]);
   }
 
@@ -109,7 +127,7 @@ export function CreatePost({ profile, onCreated, groupId }: CreatePostProps) {
   return (
     <div className="card p-4">
       <div className="flex gap-3 items-start">
-        <Avatar src={profile.avatar_url} name={profile.display_name} size={44} userId={profile.id} />
+        <Avatar src={profile.avatar_url} name={profile.display_name} gender={profile.gender} size={44} userId={profile.id} />
         <div className="flex-1">
           <textarea
             placeholder={`What's on your mind, ${profile.display_name.split(" ")[0]}?`}

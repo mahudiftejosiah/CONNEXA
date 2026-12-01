@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { Plus } from "lucide-react";
 import { StoryRing } from "@/components/stories/StoryRing";
+import { GenderSilhouette, hasGender } from "@/components/ui/GenderSilhouette";
 import { groupStories } from "@/lib/stories";
 import type { StoryWithAuthor, Profile } from "@/lib/supabase/types";
 
@@ -36,6 +37,13 @@ function AvatarPicture({ author, className }: { author: Profile; className?: str
     return (
       // eslint-disable-next-line @next/next/no-img-element
       <img src={author.avatar_url} alt="" className={`w-full h-full object-cover ${className ?? ""}`} />
+    );
+  }
+  // A person who picked a gender gets the silhouette, exactly as everywhere
+  // else on the site.
+  if (hasGender(author.gender)) {
+    return (
+      <GenderSilhouette gender={author.gender} className={`w-full h-full ${className ?? ""}`} />
     );
   }
   return (

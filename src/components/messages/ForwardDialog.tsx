@@ -14,6 +14,7 @@ export interface ForwardTarget {
     display_name: string;
     avatar_url: string | null;
     is_verified: boolean;
+    gender?: string | null;
   };
   conversationId: string | null;
 }
@@ -60,7 +61,7 @@ export function ForwardDialog({ open, onClose, targets, preview, onPick }: Forwa
             onClick={() => onPick(t)}
             className="w-full flex items-center gap-3 px-2 py-2 rounded-xl text-left transition-colors hover:bg-[var(--border)]"
           >
-            <Avatar src={t.person.avatar_url} name={t.person.display_name} size={40} userId={t.person.id} />
+            <Avatar src={t.person.avatar_url} name={t.person.display_name} gender={t.person.gender} size={40} userId={t.person.id} />
             <span className="min-w-0 flex-1">
               <span className="block text-sm font-semibold truncate text-[var(--text-primary)]">{t.person.display_name}</span>
               <span className="block text-xs truncate" style={{ color: "var(--text-secondary)" }}>

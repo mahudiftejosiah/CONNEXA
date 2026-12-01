@@ -33,7 +33,7 @@ type Reel =
       reaction_count: number;
       video_url: string;
       user_liked?: boolean;
-      author: { id: string; username: string; display_name: string; avatar_url: string | null; is_verified?: boolean; pro_expires_at?: string | null };
+      author: { id: string; username: string; display_name: string; avatar_url: string | null; is_verified?: boolean; pro_expires_at?: string | null; gender?: string | null };
     };
 
 interface ReelsViewerProps {
@@ -431,7 +431,7 @@ export function ReelsViewer({ profile, fullscreen = false, onClose }: ReelsViewe
               {reel.kind === "post" ? (
                 <>
                   <div className="flex items-center gap-2 mb-2">
-                    <Avatar src={reel.author.avatar_url} name={reel.author.display_name} size={36} userId={reel.author.id} username={reel.author.username} />
+                    <Avatar src={reel.author.avatar_url} name={reel.author.display_name} gender={reel.author.gender} size={36} userId={reel.author.id} username={reel.author.username} />
                     <div>
                       <Link href={`/profile/${reel.author.username}`} className="font-semibold text-sm text-white hover:underline block leading-tight pointer-events-auto">
                         {reel.author.display_name}

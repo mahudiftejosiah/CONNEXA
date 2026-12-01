@@ -262,7 +262,7 @@ export function DiscoverClient({ suggestedPeople, publicGroups, trendingPosts, c
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             {suggestedPeople.map((person) => (
               <div key={person.id} className="card p-4 flex items-center gap-3">
-                <Avatar src={person.avatar_url} name={person.display_name} size={48} userId={person.id} username={person.username} />
+                <Avatar src={person.avatar_url} name={person.display_name} gender={person.gender} size={48} userId={person.id} username={person.username} />
                 <div className="flex-1 min-w-0">
                   <Link
                     href={`/profile/${person.username}`}

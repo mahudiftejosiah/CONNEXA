@@ -361,7 +361,7 @@ export default async function MessagesPage({
     const { data } = await supabase
       .from("profiles")
       .select(
-        "id, username, display_name, avatar_url, last_seen, is_verified, pro_expires_at"
+        "id, username, display_name, avatar_url, last_seen, is_verified, pro_expires_at, gender"
       )
       .in("id", friendIds.slice(i, i + 100));
 

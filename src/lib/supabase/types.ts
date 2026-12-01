@@ -1223,6 +1223,7 @@ export interface Database {
           is_verified: boolean
           pro_expires_at: string | null
           last_seen: string | null
+          gender: string | null
         }[]
       }
     }

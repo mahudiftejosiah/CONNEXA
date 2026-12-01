@@ -19,7 +19,7 @@ export default async function LiveGamePage({ params }: { params: { id: string } 
 
   const { data: people } = await supabase
     .from("profiles")
-    .select("id, username, display_name, avatar_url")
+    .select("id, username, display_name, avatar_url, gender")
     .in("id", [req.challenger_id, req.opponent_id]);
   const byId = new Map((people || []).map((p) => [p.id, p]));
 

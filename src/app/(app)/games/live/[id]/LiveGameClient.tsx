@@ -14,7 +14,7 @@ import WhotTable from "@/components/games/live/WhotTable";
 import toast from "react-hot-toast";
 import type { GameRequest } from "@/lib/supabase/types";
 
-type Player = { id: string; display_name: string; username: string; avatar_url: string | null };
+type Player = { id: string; display_name: string; username: string; avatar_url: string | null; gender?: string | null };
 
 const NAME: Record<string, string> = { whot: "Whot", chess: "Chess", ludo: "Ludo" };
 
@@ -151,7 +151,7 @@ export function LiveGameClient({
 
       <div className="card p-3 flex items-center gap-3">
         <div className="flex items-center gap-2 flex-1 min-w-0">
-          <Avatar src={challenger.avatar_url} name={challenger.display_name} size={40} userId={challenger.id} />
+          <Avatar src={challenger.avatar_url} name={challenger.display_name} gender={challenger.gender} size={40} userId={challenger.id} />
           <div className="min-w-0">
             <p className="font-semibold text-sm truncate text-[var(--text-primary)]">{challenger.display_name}</p>
             <p className="text-xs text-[var(--text-secondary)]">@{challenger.username}</p>
@@ -163,7 +163,7 @@ export function LiveGameClient({
             <p className="font-semibold text-sm truncate text-[var(--text-primary)]">{opponent.display_name}</p>
             <p className="text-xs text-[var(--text-secondary)]">@{opponent.username}</p>
           </div>
-          <Avatar src={opponent.avatar_url} name={opponent.display_name} size={40} userId={opponent.id} />
+          <Avatar src={opponent.avatar_url} name={opponent.display_name} gender={opponent.gender} size={40} userId={opponent.id} />
         </div>
       </div>
 

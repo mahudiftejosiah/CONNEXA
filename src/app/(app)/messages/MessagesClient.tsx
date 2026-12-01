@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
-import { Send, MessageCircle, Search, ArrowLeft, Users, Zap, Moon, Paperclip, FileText, X, Eye, CheckCheck, Check, Trash2, Image as ImageIcon, Bot, Pin, PinOff, CornerUpLeft, Share, Pencil, Mic, Square, Sticker as StickerIcon, Timer } from "lucide-react";
+import { Send, MessageCircle, Search, ArrowLeft, Users, Zap, Moon, Paperclip, FileText, X, Eye, CheckCheck, Check, Trash2, Image as ImageIcon, Bot, Pin, PinOff, CornerUpLeft, Share, Pencil, Mic, Square, Sticker as StickerIcon, Timer, Maximize2 } from "lucide-react";
 import type { RealtimeChannel } from "@supabase/supabase-js";
 import { Avatar } from "@/components/ui/Avatar";
 import { EmptyState } from "@/components/ui/EmptyState";
@@ -21,6 +21,8 @@ import { MessageMenu, type MessageAction } from "@/components/messages/MessageMe
 import { ForwardDialog, type ForwardTarget } from "@/components/messages/ForwardDialog";
 import { createClient } from "@/lib/supabase/client";
 import { signStoryMedia } from "@/lib/media";
+import { prepareMediaFile } from "@/lib/media-upload";
+import { MediaViewer, type ViewerMedia } from "@/components/ui/MediaViewer";
 import type { ConversationWithDetails, Profile, Message, MessageAttachmentKind, MessageReaction } from "@/lib/supabase/types";
 import {
   formatMessageTime, formatRelativeTime,
@@ -29,7 +31,7 @@ import {
 } from "@/lib/utils";
 import toast from "react-hot-toast";
 
-type FriendLite = Pick<Profile, "id" | "username" | "display_name" | "avatar_url" | "is_verified" | "pro_expires_at"> & { last_seen?: string | null };
+type FriendLite = Pick<Profile, "id" | "username" | "display_name" | "avatar_url" | "is_verified" | "pro_expires_at" | "gender"> & { last_seen?: string | null };
 
 const ONLINE_WINDOW_MS = 5 * 60_000;
 
@@ -228,6 +230,8 @@ export function MessagesClient({
   const [nowTick, setNowTick] = useState(() => Date.now());
   // Which message request is being answered right now.
   const [answering, setAnswering] = useState<string | null>(null);
+  // The picture or video opened full screen.
+  const [mediaViewer, setMediaViewer] = useState<ViewerMedia | null>(null);
   // Whether this reader wants the other person to be told they have read a
   // message. It is their own choice, stored on their profile.
   const showReadReceipts = profile.show_read_receipts !== false;
@@ -1047,10 +1051,15 @@ export function MessagesClient({
     } | null = null;
 
     if (file) {
-      const kind = kindOfFile(file);
+      // A big picture is made smaller before it leaves the phone, exactly as
+      // it is in the feed.
+      const prepared = await prepareMediaFile(file);
+      const sendFile = prepared.file;
 
-      const ext = file.name.includes(".")
-        ? file.name
+      const kind = kindOfFile(sendFile);
+
+      const ext = sendFile.name.includes(".")
+        ? sendFile.name
             .split(".")
             .pop()!
             .toLowerCase()
@@ -1062,8 +1071,8 @@ export function MessagesClient({
 
       const { error: uploadError } = await supabase.storage
         .from("chat-files")
-        .upload(path, file, {
-          contentType: file.type || "application/octet-stream",
+        .upload(path, sendFile, {
+          contentType: sendFile.type || "application/octet-stream",
           upsert: false,
         });
 
@@ -1076,8 +1085,8 @@ export function MessagesClient({
       attachment = {
         url: path,
         kind,
-        name: file.name.slice(0, 120),
-        size: file.size,
+        name: sendFile.name.slice(0, 120),
+        size: sendFile.size,
       };
     }
 
@@ -1885,6 +1894,7 @@ export function MessagesClient({
                   <Avatar
                     src={row.person.avatar_url}
                     name={row.person.display_name}
+                    gender={row.person.gender}
                     size={48}
                     userId={row.person.id}
                     username={row.person.username}
@@ -1955,6 +1965,7 @@ export function MessagesClient({
                     <Avatar
                       src={f.avatar_url}
                       name={f.display_name}
+                      gender={f.gender}
                       size={48}
                       online={online}
                       userId={f.id}
@@ -2010,6 +2021,7 @@ export function MessagesClient({
                     <Avatar
                       src={other.avatar_url}
                       name={other.display_name}
+                      gender={other.gender}
                       size={48}
                       online={online}
                       userId={other.id}
@@ -2112,6 +2124,7 @@ export function MessagesClient({
                     <Avatar
                       src={other.avatar_url}
                       name={other.display_name}
+                      gender={other.gender}
                       size={40}
                       online={isOnline(other.last_seen)}
                       userId={other.id}
@@ -2333,11 +2346,11 @@ export function MessagesClient({
                     );
                   } else if (msg.attachment_kind === "image") {
                     attachment = media ? (
-                      <a
-                        href={media}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="block"
+                      <button
+                        type="button"
+                        onClick={() => setMediaViewer({ url: media, kind: "image", name: msg.attachment_name })}
+                        className="block w-full"
+                        aria-label="Open this picture full screen"
                       >
                         <img
                           src={media}
@@ -2345,7 +2358,7 @@ export function MessagesClient({
                           className="max-h-72 w-full object-cover"
                           loading="lazy"
                         />
-                      </a>
+                      </button>
                     ) : (
                       <p className="px-4 pt-2.5 text-xs opacity-60">
                         Loading photo…
@@ -2353,13 +2366,23 @@ export function MessagesClient({
                     );
                   } else if (msg.attachment_kind === "video") {
                     attachment = media ? (
-                      <video
-                        src={media}
-                        controls
-                        playsInline
-                        preload="metadata"
-                        className="max-h-72 w-full bg-black"
-                      />
+                      <div>
+                        <video
+                          src={media}
+                          controls
+                          playsInline
+                          preload="metadata"
+                          className="max-h-72 w-full bg-black"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setMediaViewer({ url: media, kind: "video", name: msg.attachment_name })}
+                          className="flex items-center gap-1.5 px-4 pt-2 text-[11px] opacity-70 hover:opacity-100"
+                        >
+                          <Maximize2 className="w-3 h-3" />
+                          Open full screen
+                        </button>
+                      </div>
                     ) : (
                       <p className="px-4 pt-2.5 text-xs opacity-60">
                         Loading video…
@@ -2483,6 +2506,7 @@ export function MessagesClient({
                           <Avatar
                             src={senderProfile?.avatar_url ?? null}
                             name={senderProfile?.display_name || "Member"}
+                            gender={senderProfile?.gender ?? null}
                             size={28}
                             userId={msg.sender_id}
                             username={senderProfile?.username ?? null}
@@ -3197,6 +3221,9 @@ export function MessagesClient({
           onPick={(target) => void forwardTo(forwarding, target)}
         />
       )}
+
+      {/* The picture or video, opened full screen */}
+      <MediaViewer media={mediaViewer} onClose={() => setMediaViewer(null)} />
     </div>
   );
 }

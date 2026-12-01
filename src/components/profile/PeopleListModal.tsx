@@ -20,6 +20,7 @@ export type PersonRow = {
   avatar_url: string | null;
   is_verified: boolean | null;
   pro_expires_at: string | null;
+  gender?: string | null;
 };
 
 interface PeopleListModalProps {
@@ -86,7 +87,7 @@ export function PeopleListModal({ open, onClose, profileId, kind, currentUserId,
     }
     const { data: profiles } = await supabase
       .from("profiles")
-      .select("id, username, display_name, avatar_url, is_verified, pro_expires_at")
+      .select("id, username, display_name, avatar_url, is_verified, pro_expires_at, gender")
       .in("id", ids);
     const byId = new Map((profiles || []).map((p) => [p.id, p]));
     // Preserve the newest-first order the links arrived in.
@@ -207,7 +208,7 @@ export function PeopleListModal({ open, onClose, profileId, kind, currentUserId,
         )}
         {people.map((row) => (
           <div key={row.id} className="flex items-center gap-3 py-2.5">
-            <Avatar src={row.avatar_url} name={row.display_name} size={44} userId={row.id} username={row.username} onActivate={onClose} />
+            <Avatar src={row.avatar_url} name={row.display_name} gender={row.gender} size={44} userId={row.id} username={row.username} onActivate={onClose} />
             <Link href={`/profile/${row.username}`} onClick={onClose} className="flex-1 min-w-0">
               <p className="font-semibold text-sm truncate flex items-center gap-1.5" style={{ color: "var(--text-primary)" }}>
                 {row.display_name}
