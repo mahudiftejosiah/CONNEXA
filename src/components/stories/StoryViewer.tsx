@@ -18,11 +18,12 @@ import type {
   StoryReactionWithProfile,
 } from "@/lib/supabase/types";
 import { formatRelativeTime } from "@/lib/utils";
+import { REACTION_EMOJIS } from "@/lib/emojis";
 import toast from "react-hot-toast";
 
 // 12 seconds per photo — 2.4× the original 5 s
 const STORY_DURATION = 12000;
-const REACTION_EMOJIS = ["👍", "❤️", "😂", "😮", "😢", "🔥"];
+
 const STORY_GOLD = "#D6B875";
 
 interface StoryViewerProps {

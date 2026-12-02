@@ -29,6 +29,7 @@ import {
   isValidImageType, isValidVideoType,
   MAX_IMAGE_SIZE, MAX_VIDEO_SIZE, MAX_CHAT_FILE_SIZE,
 } from "@/lib/utils";
+import { REACTION_EMOJIS } from "@/lib/emojis";
 import toast from "react-hot-toast";
 
 type FriendLite = Pick<Profile, "id" | "username" | "display_name" | "avatar_url" | "is_verified" | "pro_expires_at" | "gender"> & { last_seen?: string | null };
@@ -118,7 +119,6 @@ interface MessagesClientProps {
 }
 
 const VIEW_ONCE_URL_SECONDS = 60;
-const REACTION_EMOJIS = ["👍", "❤️", "😂", "😮", "😢", "🔥"];
 
 type ViewOnceView = {
   url: string;

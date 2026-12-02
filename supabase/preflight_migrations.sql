@@ -244,6 +244,87 @@ from (
     case when exists (select 1 from pg_attribute
                       where attrelid = to_regclass('public.reel_embeds')
                         and attname = 'source_url') then 'yes' else 'no' end),
+  ('044 privacy columns on profiles',
+    case when exists (select 1 from pg_attribute
+                      where attrelid = to_regclass('public.profiles')
+                        and attname = 'who_can_message') then 'yes' else 'no' end),
+  ('044 notification preference columns',
+    case when exists (select 1 from pg_attribute
+                      where attrelid = to_regclass('public.user_preferences')
+                        and attname = 'who_can_notify') then 'yes' else 'no' end),
+  ('044 can_notify function',
+    case when to_regprocedure('public.can_notify(uuid,text)') is not null
+         then 'yes' else 'no' end),
+  ('044 comment moderation columns',
+    case when exists (select 1 from pg_attribute
+                      where attrelid = to_regclass('public.comments')
+                        and attname = 'hidden_by') then 'yes' else 'no' end),
+  ('044 chat media expiry column',
+    case when exists (select 1 from pg_attribute
+                      where attrelid = to_regclass('public.messages')
+                        and attname = 'attachment_expires_at') then 'yes' else 'no' end),
+  ('044 delivery and read ticks',
+    case when exists (select 1 from pg_attribute
+                      where attrelid = to_regclass('public.messages')
+                        and attname = 'delivered_at')
+          and exists (select 1 from pg_attribute
+                      where attrelid = to_regclass('public.messages')
+                        and attname = 'read_at') then 'yes' else 'no' end),
+  ('044 message requests',
+    case when exists (select 1 from pg_attribute
+                      where attrelid = to_regclass('public.conversations')
+                        and attname = 'request_state')
+          and to_regprocedure('public.respond_to_message_request(uuid,boolean)') is not null
+         then 'yes' else 'no' end),
+  ('044 group privacy types (public private hidden)',
+    case when exists (select 1 from pg_constraint
+                      where conrelid = to_regclass('public.groups')
+                        and pg_get_constraintdef(oid) like '%hidden%') then 'yes' else 'no' end),
+  ('045 collections tables',
+    case when to_regclass('public.collections') is not null
+          and to_regclass('public.collection_items') is not null
+          and to_regclass('public.collection_followers') is not null
+          and to_regclass('public.collection_item_likes') is not null
+          and to_regclass('public.collection_comments') is not null then 'yes' else 'no' end),
+  ('045 collection privacy function',
+    case when to_regprocedure('public.can_view_collection(uuid)') is not null
+         then 'yes' else 'no' end),
+  ('045 collection-media bucket',
+    case when exists (select 1 from storage.buckets where id = 'collection-media')
+         then 'yes' else 'no' end),
+  ('045 ten collections per account',
+    case when exists (select 1 from pg_trigger
+                      where tgrelid = to_regclass('public.collections')
+                        and tgname = 'collections_limit_trigger') then 'yes' else 'no' end),
+  ('046 group roles table',
+    case when to_regclass('public.group_roles') is not null then 'yes' else 'no' end),
+  ('046 group invites table',
+    case when to_regclass('public.group_invites') is not null then 'yes' else 'no' end),
+  ('046 group conversation function',
+    case when to_regprocedure('public.get_or_create_group_conversation(uuid)') is not null
+         then 'yes' else 'no' end),
+  ('046 group permission function',
+    case when to_regprocedure('public.group_has_permission(uuid,uuid,text)') is not null
+         then 'yes' else 'no' end),
+  ('046 group discovery functions',
+    case when to_regprocedure('public.discover_groups(text,text,integer)') is not null
+          and to_regprocedure('public.recommended_groups(integer)') is not null
+         then 'yes' else 'no' end),
+  ('046 announcement column',
+    case when exists (select 1 from pg_attribute
+                      where attrelid = to_regclass('public.messages')
+                        and attname = 'is_announcement') then 'yes' else 'no' end),
+  ('046 members can post column',
+    case when exists (select 1 from pg_attribute
+                      where attrelid = to_regclass('public.groups')
+                        and attname = 'members_can_post') then 'yes' else 'no' end),
+  ('046 group polls and events',
+    case when exists (select 1 from pg_attribute
+                      where attrelid = to_regclass('public.polls')
+                        and attname = 'group_id')
+          and exists (select 1 from pg_attribute
+                      where attrelid = to_regclass('public.events')
+                        and attname = 'group_id') then 'yes' else 'no' end),
   ('seed: book covers filled in',
     connexa_probe_count('public.study_books', 'cover_url is not null')),
   ('seed: book descriptions filled in',

@@ -144,6 +144,7 @@ Practical consequences:
 | 042 | `042_inbox_preview.sql` | `conversation_last_messages(uuid[])` — the newest message of every chat in one query, so the inbox preview is never the wrong one |
 | 043 | `043_pages_and_feed.sql` | **`posts` in the realtime publication**, `pages` + `page_followers`, `posts.page_id`, `feed_posts()` (ranked, cursor-paged), the audience/accessibility settings columns, `notifications.page_username`, `reel_embeds.source_url` |
 | 044 | `044_privacy_notifications_requests.sql` | the privacy + interaction permissions, `can_notify()`, blocking enforced in the policies, comment hiding, the 24-hour chat-media expiry, the delivered/read ticks, message requests, and the group privacy types |
+| 045 | `045_profile_collections.sql` | profile collections (a named album per person): `collections`, `collection_items`, `collection_followers`, `collection_item_likes`, `collection_comments`, `can_view_collection()`, the 10-per-account trigger, the private `collection-media` bucket, `public_collections()` |
 
 Data/seed files: `seed_profiles_1000.sql` (1000 demo accounts + their posts), `seed_activity.sql`,
 `seed_study_books.sql`, `seed_book_covers.sql`, `seed_book_descriptions.sql`; `demo-names.json`
@@ -340,6 +341,83 @@ one run a day at 03:00; the route also runs when a reader opens their chats.
 
 **Careful with `CRON_SECRET`:** Vercel sends `Authorization: Bearer $CRON_SECRET` with a
 scheduled request. Without the variable set, the route only accepts a signed-in reader.
+
+### Wave 2 — the rest of the brief (2026-11-30, after 044)
+
+**Wave 2a (commit `774ab04`, live):**
+
+- Gender default faces — a person who picked a gender (migration 038) and has no picture gets
+  the silhouette instead of their initials. `gender` was added to the local row types
+  (`FriendLite` ×2, `Player`, `ForwardTarget.person`, `PersonRow`, the reel post author) and to
+  the underlying selects, and every `<Avatar>` call site now passes it. `StoriesTray` uses
+  `GenderSilhouette` for a picture-less author.
+- `src/lib/media-upload.ts` — `compressImage()` (canvas, longest edge 1920, JPEG 0.82, keeps the
+  smaller file, leaves GIF/SVG alone), `prepareMediaFile()` (video untouched, with an honest
+  note), `downloadMedia()`, `formatBytes()`. Wired into `CreatePost`, `CreateStory` and the chat
+  upload.
+- `src/components/ui/MediaViewer.tsx` — the **one** in-app full-screen viewer (zoom 100–400 %,
+  pan, Escape/+/−/0, download). Wired into `PostCard` and `MessagesClient`.
+
+**Wave 2b — profile collections (section 5 of the brief):**
+
+- `supabase/migrations/045_profile_collections.sql` — **not yet pasted.** Five tables
+  (`collections`, `collection_items`, `collection_followers`, `collection_item_likes`,
+  `collection_comments`), `can_view_collection(uuid)`, a 10-collections-per-account trigger,
+  the private `collection-media` bucket, and `public_collections(integer)`.
+  The privacy rule reuses the site's existing `public.is_blocked()` from migration 002b — do
+  **not** add a second blocking helper.
+- `src/lib/actions/collections.ts` — every write, plus `signCollectionMedia(paths)`, which only
+  signs the paths the reader's RLS already allows.
+- `src/components/collections/CollectionsPanel.tsx` — the collections tab on the profile
+  (`ProfileClient`): list, create/edit/delete, upload (compressed) to `collection-media`, add an
+  existing post, item likes, item comments, follow/unfollow, share link, `MediaViewer`.
+  A shared link is `/profile/<handle>?collection=<id>`; `ProfileClient` reads the parameter,
+  switches to the Collections tab and hands the id down.
+
+**Wave 2c — groups (sections 28–32), in progress:**
+
+- `supabase/migrations/046_groups_chat_roles.sql` — **not yet pasted.** One group chat in the
+  same `conversations` table (so replies, reactions, edits, deletes, pins, forwards and search
+  come from the chat machinery that already works), `group_roles` + `group_memberships.
+  custom_role_id` for custom roles, `group_invites`, `group_has_permission()`,
+  `get_or_create_group_conversation()`, the member count fixed to count members rather than
+  requests, `messages.is_announcement`, and `polls.group_id` / `events.group_id` so group polls
+  and group events reuse the tables the site already has.
+  The trigger `group_memberships_guard_join` decides who joins and in what capacity: a public
+  group joins at once, a private or hidden group becomes a request, an invitation joins at once.
+- `src/lib/groups.ts` — the shared constants (categories, permissions, role labels, the three
+  privacy types). A `"use server"` file may only export functions, so these live here.
+- `src/lib/actions/groups.ts` — every group write. The database decides what is allowed.
+- `src/components/groups/GroupChat.tsx` — the group chat: reply, react, edit, delete, pin,
+  forward, search, announcements at the top, typing indicators, file sharing.
+- `src/app/(app)/groups/page.tsx` + `GroupsClient.tsx` — My Groups / Discover / Requests, with
+  search and category filters done by the database, recommendations, and group creation with a
+  picture and a cover.
+- `src/app/(app)/groups/[id]/page.tsx` + `GroupDetailClient.tsx` — the tabs: Posts (the forum
+  the group already had), Chat, Announcements, Members, Polls, Events, Manage.
+
+**One emoji list for the whole site:** `src/lib/emojis.ts` holds `REACTION_EMOJIS`, which the
+chat, the group chat and the story viewer all use. Do not add a second copy.
+
+**Not done yet in the brief:** study room multi-source (s2), marketplace (s3),
+account security / 2FA / sessions / new-device alerts (s16), calling (s21–27), push (s19–s20).
+
+### The shell outage that eats files
+
+A shell outage on this machine (`AGENT_SHELL_UNAVAILABLE`, "Parent-death guardian target
+registration timed out") silently replaces the files it touched with **100 % NUL bytes**. The
+`write` and `edit` tools still report success. After any outage, run:
+
+```bash
+for f in $(git status --porcelain | awk '{print $2}'); do a=$(tr -d '\000' < "$f" | wc -c); b=$(wc -c < "$f"); [ "$a" = "$b" ] || echo "NUL! $f"; done
+```
+
+`git checkout -- <file>` brings back anything that was committed. Anything new has to be
+written again.
+
+**`git status` hung for 120 s and made the runtime's own shell probe time out.** The cause was
+the un-ignored `.tmp/` scratch directory, which was added to `.gitignore` on 2026-11-30. If the
+shell starts failing with "probe-timed-out" again, check that `.tmp/` is still ignored.
 
 
 ---

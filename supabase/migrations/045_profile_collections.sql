@@ -111,6 +111,9 @@ CREATE TRIGGER collections_limit_trigger
 
 -- The privacy of a collection is the privacy of everything inside it, so it
 -- is read from one place.
+-- The blocking rule is the one the site already uses everywhere else:
+-- public.is_blocked() from migration 002b, which already refuses a pair that
+-- has blocked each other in either direction. It is not repeated here.
 CREATE OR REPLACE FUNCTION public.can_view_collection(p_collection UUID)
 RETURNS BOOLEAN
 LANGUAGE sql STABLE SECURITY DEFINER
@@ -120,25 +123,13 @@ AS $$
     c.owner_id = auth.uid()
     OR (
       c.privacy = 'public'
-      AND c.owner_id NOT IN (SELECT public.blocked_pair(auth.uid(), c.owner_id))
+      AND NOT public.is_blocked(auth.uid(), c.owner_id)
     )
     OR (
       c.privacy = 'friends'
       AND public.are_friends(auth.uid(), c.owner_id)
-      AND c.owner_id NOT IN (SELECT public.blocked_pair(auth.uid(), c.owner_id))
+      AND NOT public.is_blocked(auth.uid(), c.owner_id)
     );
-$$;
-
--- The pair of people who have blocked each other, either way round. A policy
--- that calls this cannot loop, because the helper is SECURITY DEFINER.
-CREATE OR REPLACE FUNCTION public.blocked_pair(a UUID, b UUID)
-RETURNS TABLE (other_id UUID)
-LANGUAGE sql STABLE SECURITY DEFINER
-SET search_path = public
-AS $$
-  SELECT blocked_id FROM public.user_blocks WHERE blocker_id = a AND blocked_id = b
-  UNION
-  SELECT blocker_id FROM public.user_blocks WHERE blocker_id = b AND blocked_id = a;
 $$;
 
 -- The collection an item belongs to, for the policies on items, likes and
@@ -333,7 +324,7 @@ AS $$
     (SELECT count(*) FROM public.collection_followers f WHERE f.collection_id = c.id)
   FROM public.collections c
   WHERE c.privacy = 'public'
-    AND c.owner_id NOT IN (SELECT public.blocked_pair(auth.uid(), c.owner_id))
+    AND NOT public.is_blocked(auth.uid(), c.owner_id)
   ORDER BY c.created_at DESC
   LIMIT GREATEST(LEAST(COALESCE(p_limit, 20), 50), 1);
 $$;

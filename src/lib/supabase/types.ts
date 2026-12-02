@@ -155,6 +155,64 @@ export interface Database {
         Insert: Partial<Omit<Database["public"]["Tables"]["post_media"]["Row"], "id" | "created_at">>
         Update: Partial<Omit<Database["public"]["Tables"]["post_media"]["Row"], "id" | "post_id" | "created_at">>
       }
+      // Migration 045: collections — a named album on somebody's profile.
+      collections: {
+        Row: {
+          id: string
+          owner_id: string
+          name: string
+          description: string | null
+          cover_url: string | null
+          privacy: "public" | "friends" | "private"
+          created_at: string
+          updated_at: string
+        }
+        Insert: Partial<Omit<Database["public"]["Tables"]["collections"]["Row"], "id" | "created_at" | "updated_at">>
+        Update: Partial<Pick<Database["public"]["Tables"]["collections"]["Row"], "name" | "description" | "cover_url" | "privacy" | "updated_at">>
+      }
+      collection_items: {
+        Row: {
+          id: string
+          collection_id: string
+          media_url: string | null
+          media_kind: "image" | "video" | null
+          post_id: string | null
+          caption: string | null
+          position: number
+          created_at: string
+        }
+        Insert: Partial<Omit<Database["public"]["Tables"]["collection_items"]["Row"], "id" | "created_at">>
+        Update: Partial<Omit<Database["public"]["Tables"]["collection_items"]["Row"], "id" | "collection_id" | "created_at">>
+      }
+      collection_followers: {
+        Row: {
+          collection_id: string
+          user_id: string
+          created_at: string
+        }
+        Insert: Partial<Omit<Database["public"]["Tables"]["collection_followers"]["Row"], "created_at">>
+        Update: never
+      }
+      collection_item_likes: {
+        Row: {
+          item_id: string
+          user_id: string
+          created_at: string
+        }
+        Insert: Partial<Omit<Database["public"]["Tables"]["collection_item_likes"]["Row"], "created_at">>
+        Update: never
+      }
+      collection_comments: {
+        Row: {
+          id: string
+          item_id: string
+          author_id: string
+          content: string
+          created_at: string
+        }
+        Insert: Partial<Omit<Database["public"]["Tables"]["collection_comments"]["Row"], "id" | "created_at">>
+        Update: Partial<Pick<Database["public"]["Tables"]["collection_comments"]["Row"], "content">>
+      }
       reactions: {
         Row: {
           id: string
@@ -319,6 +377,10 @@ export interface Database {
           // the other device; "read" means the other person opened the chat.
           delivered_at?: string | null
           read_at?: string | null
+          // Migration 046: an announcement is a message the administrators
+          // pin to the top of the group chat.
+          is_announcement?: boolean
+          announcement_title?: string | null
         }
         Insert: Partial<Omit<Database["public"]["Tables"]["messages"]["Row"], "id" | "is_read" | "created_at">>
         Update: Partial<Omit<Database["public"]["Tables"]["messages"]["Row"], "id" | "conversation_id" | "sender_id" | "created_at">>
@@ -344,13 +406,17 @@ export interface Database {
           cover_url?: string | null
           category?: string
           visibility: GroupVisibility
+          // Migration 046: who may write in the group chat.
+          members_can_post?: "members" | "admins"
+          // Migration 046: the rules the administrators wrote.
+          rules?: string | null
           owner_id: string
           member_count: number
           created_at: string
           updated_at: string
         }
         Insert: Partial<Omit<Database["public"]["Tables"]["groups"]["Row"], "id" | "member_count" | "created_at" | "updated_at">>
-        Update: Partial<Pick<Database["public"]["Tables"]["groups"]["Row"], "name" | "description" | "image_url" | "cover_url" | "category" | "visibility" | "updated_at">>
+        Update: Partial<Pick<Database["public"]["Tables"]["groups"]["Row"], "name" | "description" | "image_url" | "cover_url" | "category" | "visibility" | "members_can_post" | "rules" | "updated_at">>
       }
       group_memberships: {
         Row: {
@@ -359,11 +425,41 @@ export interface Database {
           user_id: string
           role: GroupRole
           // Migration 044: a join request for a private group waits here.
-          status?: "pending" | "member"
+          status?: "pending" | "member" | "rejected"
+          // Migration 046: who invited them, and which custom role they hold.
+          invited_by?: string | null
+          custom_role_id?: string | null
           created_at: string
         }
         Insert: Partial<Omit<Database["public"]["Tables"]["group_memberships"]["Row"], "id" | "created_at">>
-        Update: Partial<Pick<Database["public"]["Tables"]["group_memberships"]["Row"], "role" | "status">>
+        Update: Partial<Pick<Database["public"]["Tables"]["group_memberships"]["Row"], "role" | "status" | "custom_role_id">>
+      }
+      // Migration 046: the roles a group makes for itself.
+      group_roles: {
+        Row: {
+          id: string
+          group_id: string
+          name: string
+          permissions: string[]
+          created_by: string | null
+          created_at: string
+        }
+        Insert: Partial<Omit<Database["public"]["Tables"]["group_roles"]["Row"], "id" | "created_at">>
+        Update: Partial<Pick<Database["public"]["Tables"]["group_roles"]["Row"], "name" | "permissions">>
+      }
+      // Migration 046: an invitation to a group.
+      group_invites: {
+        Row: {
+          id: string
+          group_id: string
+          inviter_id: string
+          invitee_id: string
+          status: "pending" | "accepted" | "declined"
+          created_at: string
+          responded_at: string | null
+        }
+        Insert: Partial<Omit<Database["public"]["Tables"]["group_invites"]["Row"], "id" | "created_at" | "responded_at">>
+        Update: Partial<Pick<Database["public"]["Tables"]["group_invites"]["Row"], "status" | "responded_at">>
       }
       notifications: {
         Row: {
@@ -630,12 +726,14 @@ export interface Database {
           owner_id: string
           question: string
           category?: string | null
+          // Migration 046: a poll that belongs to a group.
+          group_id?: string | null
           closes_at: string | null
           published: boolean
           created_at: string
         }
-        Insert: { owner_id: string; question: string; category?: string | null; closes_at?: string | null; published?: boolean }
-        Update: Partial<{ question: string; category: string | null; closes_at: string | null; published: boolean }>
+        Insert: { owner_id: string; question: string; category?: string | null; group_id?: string | null; closes_at?: string | null; published?: boolean }
+        Update: Partial<{ question: string; category: string | null; group_id: string | null; closes_at: string | null; published: boolean }>
       }
       poll_options: {
         Row: {
@@ -773,17 +871,19 @@ export interface Database {
           category: string | null
           cover_path: string | null
           banner_path?: string | null
+          // Migration 046: an event that belongs to a group.
+          group_id?: string | null
           published: boolean
           created_at: string
         }
         Insert: {
           owner_id: string; title: string; description?: string | null; starts_at: string;
-          ends_at?: string | null; banner_path?: string | null;
+          ends_at?: string | null; banner_path?: string | null; group_id?: string | null;
           location?: string | null; category?: string | null; cover_path?: string | null; published?: boolean
         }
         Update: Partial<{
           title: string; description: string | null; starts_at: string; ends_at: string | null;
-          banner_path: string | null; location: string | null;
+          banner_path: string | null; location: string | null; group_id: string | null;
           category: string | null; cover_path: string | null; published: boolean
         }>
       }
@@ -1224,6 +1324,91 @@ export interface Database {
           pro_expires_at: string | null
           last_seen: string | null
           gender: string | null
+        }[]
+      }
+      public_collections: {
+        Args: { p_limit?: number }
+        Returns: {
+          id: string
+          owner_id: string
+          name: string
+          description: string | null
+          cover_url: string | null
+          privacy: string
+          item_count: number
+          follower_count: number
+        }[]
+      }
+      // Migration 046: groups.
+      get_or_create_group_conversation: {
+        Args: { p_group: string }
+        Returns: string
+      }
+      group_member_permissions: {
+        Args: { p_group: string; p_user: string }
+        Returns: string[]
+      }
+      group_has_permission: {
+        Args: { p_group: string; p_user: string; p_permission: string }
+        Returns: boolean
+      }
+      group_is_admin: {
+        Args: { p_group: string; p_user: string }
+        Returns: boolean
+      }
+      respond_to_group_request: {
+        Args: { p_group: string; p_person: string; p_accept: boolean }
+        Returns: boolean
+      }
+      set_group_member_role: {
+        Args: { p_group: string; p_person: string; p_role: string; p_custom_role?: string | null }
+        Returns: boolean
+      }
+      remove_group_member: {
+        Args: { p_group: string; p_person: string }
+        Returns: boolean
+      }
+      update_group_settings: {
+        Args: {
+          p_group: string
+          p_name?: string | null
+          p_description?: string | null
+          p_category?: string | null
+          p_visibility?: string | null
+          p_members_can_post?: string | null
+          p_rules?: string | null
+          p_image_url?: string | null
+          p_cover_url?: string | null
+        }
+        Returns: boolean
+      }
+      discover_groups: {
+        Args: { p_search?: string | null; p_category?: string | null; p_limit?: number }
+        Returns: {
+          id: string
+          name: string
+          description: string | null
+          image_url: string | null
+          cover_url: string | null
+          category: string | null
+          visibility: string
+          member_count: number
+          owner_id: string
+          owner_name: string | null
+          owner_username: string | null
+          is_member: boolean
+        }[]
+      }
+      recommended_groups: {
+        Args: { p_limit?: number }
+        Returns: {
+          id: string
+          name: string
+          description: string | null
+          image_url: string | null
+          cover_url: string | null
+          category: string | null
+          member_count: number
         }[]
       }
     }

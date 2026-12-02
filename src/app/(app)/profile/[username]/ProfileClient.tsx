@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
-  MapPin, Link as LinkIcon, Calendar, UserPlus, UserMinus,
+  MapPin, Link as LinkIcon, Calendar, UserPlus,
   UserCheck, MessageCircle, Bell, BellOff, Shield, Edit, Users,
   Camera, Radio, Image as ImageIcon, Crown,
 } from "lucide-react";
@@ -32,6 +32,7 @@ import { StoryRing } from "@/components/stories/StoryRing";
 import { useStoryViewer } from "@/components/stories/StoryViewerContext";
 import { refreshStoryRings } from "@/components/layout/StoryRingProvider";
 import { ProfileCompletionBar } from "@/components/profile/ProfileCompletionBar";
+import { CollectionsPanel } from "@/components/collections/CollectionsPanel";
 import type { LiveSession, Profile, PostWithAuthor, StoryWithAuthor } from "@/lib/supabase/types";
 import toast from "react-hot-toast";
 
@@ -72,7 +73,16 @@ export function ProfileClient({
   const [loading, setLoading] = useState(false);
   const [confirmUnfriend, setConfirmUnfriend] = useState(false);
   const [confirmBlock, setConfirmBlock] = useState(false);
-  const [activeTab, setActiveTab] = useState<"posts" | "about" | "upgrade">("posts");
+  const [activeTab, setActiveTab] = useState<"posts" | "about" | "collections" | "upgrade">("posts");
+  // A shared collection link points straight at one collection.
+  const [sharedCollection, setSharedCollection] = useState<string | null>(null);
+
+  useEffect(() => {
+    const wanted = new URLSearchParams(window.location.search).get("collection");
+    if (!wanted) return;
+    setSharedCollection(wanted);
+    setActiveTab("collections");
+  }, []);
   const proActive = hasActivePro(profile);
   const [live, setLive] = useState<LiveSession | null>(initialLive);
   const [highlight, setHighlight] = useState<string | null>(initialHighlight ?? null);
@@ -205,8 +215,6 @@ export function ProfileClient({
     ? "Accept request"
     : "Add friend";
 
-  const fallbackAvatar = `https://ui-avatars.com/api/?name=${encodeURIComponent(profile.display_name)}&size=200&background=12372A&color=D6B875`;
-
   return (
     <div className="space-y-4">
       {/* Cover + profile header card */}
@@ -312,14 +320,15 @@ export function ProfileClient({
                       : profile.display_name
                 }
               >
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  src={profile.avatar_url || fallbackAvatar}
-                  alt={profile.display_name}
-                  width={96}
-                  height={96}
-                  className="w-full h-full object-cover"
-                  onError={(e) => { e.currentTarget.src = fallbackAvatar; }}
+                {/* The one avatar rule of the site: a person who picked a
+                    gender and has no picture gets the silhouette, not the
+                    initials. */}
+                <Avatar
+                  src={profile.avatar_url}
+                  name={profile.display_name}
+                  gender={profile.gender ?? null}
+                  size={96}
+                  className="w-full h-full"
                 />
               </button>
               {isOwn && (
@@ -447,9 +456,10 @@ export function ProfileClient({
         <div className="flex" style={{ borderTop: "1px solid var(--border)" }}>
           {([
             { id: "posts", label: "Posts" },
+            { id: "collections", label: "Collections" },
             { id: "about", label: "About" },
             ...(isOwn ? [{ id: "upgrade", label: "Verified" }] : []),
-          ] as { id: "posts" | "about" | "upgrade"; label: string }[]).map((tab) => (
+          ] as { id: "posts" | "about" | "collections" | "upgrade"; label: string }[]).map((tab) => (
             <button
               key={tab.id}
               onClick={() => setActiveTab(tab.id)}
@@ -491,6 +501,18 @@ export function ProfileClient({
             ))
           )}
         </div>
+      )}
+
+      {/* Collections tab */}
+      {activeTab === "collections" && (
+        <CollectionsPanel
+          profileId={profile.id}
+          username={profile.username}
+          isOwn={isOwn}
+          currentUserId={currentProfile?.id ?? null}
+          initialCollectionId={sharedCollection}
+          myPosts={isOwn ? initialPosts : []}
+        />
       )}
 
       {/* About tab */}

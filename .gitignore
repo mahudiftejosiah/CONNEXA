@@ -36,5 +36,10 @@ next-env.d.ts
 # Local logs
 *.log
 
+# Scratch space used while working (type-check output, snapshots, probes).
+# It is never part of the site, and leaving it out of the index keeps
+# `git status` fast.
+.tmp/
+
 .vercel
 .env*
